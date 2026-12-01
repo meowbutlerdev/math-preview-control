@@ -1,0 +1,42 @@
+/* Math Preview Control - Live Preview table raw math & status bar styles */
+
+.cm-table-widget .math.mpc-raw-math-active > :not(.mpc-raw-math-source) {
+  display: none !important;
+}
+
+.cm-table-widget .math.mpc-raw-math-active {
+  display: inline;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cm-table-widget .math.mpc-raw-math-active .mpc-raw-math-source {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+  user-select: text;
+}
+
+.status-bar-item.mpc-status-bar-item {
+  cursor: pointer;
+  padding: 0 6px;
+  border-radius: var(--radius-s, 4px);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.status-bar-item.mpc-status-bar-item:hover {
+  background-color: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.status-bar-item.mpc-status-bar-item.is-math-disabled {
+  color: var(--text-accent);
+  font-weight: 500;
+}
+
+.mpc-empty-note {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin: 0 0 12px;
+}

@@ -1,0 +1,73 @@
+# Math Preview Control
+
+[한국어 안내는 README.ko.md에서 볼 수 있습니다.](./README.ko.md)
+
+Disable or control dollar-delimited LaTeX math previews (`$...$` and `$$...$$`) in **Live Preview** by note, folder, or tag without modifying note content.
+
+## Features
+
+- **Per-note toggle**: Toggle Math Preview for the current note from the Command Palette, the bottom status bar indicator, or the **Math Preview** File Explorer right-click submenu.
+- **Folder & tag rules**: Automatically disable or enable Math Preview for specific folders—via the File Explorer right-click submenu or plugin settings—and for notes matching configured tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
+- **Vault default & bulk actions**: Set a vault-wide default (which also applies to newly created notes) and reset per-note overrides in one step.
+- **Live Preview table support**: Keeps inline and block dollar-delimited math as raw LaTeX text in both regular paragraphs and Live Preview Markdown tables.
+- **Automatic language detection**: Follows Obsidian's interface language by default (`Auto`), with manual options for English and Korean.
+- **Zero note modification**: Stores all rules and overrides in `.obsidian/plugins/math-preview-control/data.json`; never edits note content or frontmatter.
+
+## Rule priority
+
+When multiple rules match a note, they are applied in this order:
+
+1. **Per-note override** (highest priority)
+2. **Deepest matching folder rule** (for example, `Dev/Math` overrides `Dev`)
+3. **Matching tag rule** (frontmatter `tags` or inline `#tags`, including nested subtags)
+4. **Vault default**
+
+## Scope
+
+This plugin affects **Live Preview** only. It does not modify Markdown source files, and Reading view continues to render math as usual. Source mode continues to display raw Markdown.
+
+Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false` for editor tokenization, paired with a Live Preview table-widget synchronizer for unfocused table cells. Because `hypermd` (`math: false`) is an internal integration rather than a public API, future Obsidian updates may affect its behavior.
+
+## Installation
+
+### Community Plugins
+
+1. Open **Settings → Community plugins → Browse**.
+2. Search for **Math Preview Control**.
+3. Click **Install**, then **Enable**.
+
+### Manual installation
+
+1. Download `main.js`, `manifest.json`, and `styles.css` from the latest GitHub Release.
+2. Create `.obsidian/plugins/math-preview-control/` inside your vault.
+3. Place all three files in that folder.
+4. Reload Obsidian and enable **Math Preview Control** under **Settings → Community plugins**.
+
+## Usage
+
+- **Current note**: Click the status bar indicator (`Math: On` / `Math: Off`), right-click the note in the File Explorer (**Math Preview** submenu), or run **Toggle Math Preview for Current Note** from the Command Palette.
+- **Folder rule**: Right-click any folder in the File Explorer (**Math Preview** submenu) to disable, enable, or clear a folder rule, or manage rules in plugin settings.
+- **Tag rule**: Enter comma-separated tags (for example `no-math, i18n`) in plugin settings.
+- **Vault default & bulk actions**: Toggle **Disable Math Preview by default** or use the bulk action buttons in plugin settings.
+
+## Data storage
+
+All settings, folder rules, tag rules, and per-note overrides are stored locally in:
+
+`.obsidian/plugins/math-preview-control/data.json`
+
+Renaming or moving notes and folders within the same vault updates stored paths automatically, and deleting notes or folders removes their saved rules. No network requests or telemetry are used.
+
+## Development
+
+The plugin source is in `src/main.js` and `styles.css`. `esbuild.config.mjs` bundles `src/main.js` into `main.js`.
+
+```bash
+npm install
+npm run check
+npm run build
+```
+
+## License
+
+[MIT](./LICENSE)
