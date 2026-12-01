@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 - 2026-12-01
+
+- Remove the custom element type selector (`mjx-container`) from `styles.css` to resolve the CSS lint warning.
+
 ## 1.0.1 - 2026-12-01
 
 - Remove vault-wide file enumeration (`vault.getMarkdownFiles()`) in favor of direct path lookups when cleaning up stale overrides.

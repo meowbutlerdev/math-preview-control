@@ -1,7 +1,6 @@
 /* Math Preview Control - Live Preview table raw math & status bar styles */
 
-.markdown-source-view.is-live-preview .cm-table-widget .math.mpc-raw-math-active > :not(.mpc-raw-math-source),
-.markdown-source-view.is-live-preview .cm-table-widget .math.mpc-raw-math-active > mjx-container {
+.markdown-source-view.is-live-preview .cm-table-widget .math.mpc-raw-math-active > :not(.mpc-raw-math-source) {
   display: none;
 }
 
