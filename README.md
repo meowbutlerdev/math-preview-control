@@ -2,7 +2,13 @@
 
 [한국어 안내는 README.ko.md에서 볼 수 있습니다.](./README.ko.md)
 
-Disable or control dollar-delimited LaTeX math previews (`$...$` and `$$...$$`) in **Live Preview** by note, folder, or tag without modifying note content.
+Disable or control dollar-delimited LaTeX (MathJax) previews (`$...$` and `$$...$$`) in **Live Preview** by note, folder, tag, or vault default without modifying your Markdown files or frontmatter.
+
+## Why use Math Preview Control?
+
+In Obsidian's default Live Preview, unescaped `$` characters—such as localization format specifiers (`%1$@`, `%2$u`), shell variables (`$HOME`), or prices (`$19`)—can trigger unintended math parsing that **merges adjacent lines/list items, breaks Markdown tables mid-row, or hides subsequent table rows**.
+
+With Math Preview Control, you can turn off Live Preview math for affected notes, folders, or tags in one click—keeping tables intact, row heights stable, and raw LaTeX readable without manually escaping every `\$` in your notes.
 
 ## Features
 

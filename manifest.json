@@ -1,9 +1,9 @@
 {
   "id": "math-preview-control",
   "name": "Math Preview Control",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "1.15.1",
-  "description": "Disable or control dollar-delimited LaTeX math previews in Live Preview by note, folder, or tag without modifying note content.",
+  "description": "Disable or control dollar-delimited LaTeX and MathJax previews in Live Preview by note, folder, or tag without modifying note content.",
   "author": "meowbutlerdev",
   "authorUrl": "https://github.com/meowbutlerdev",
   "isDesktopOnly": false

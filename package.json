@@ -1,8 +1,8 @@
 {
   "name": "math-preview-control",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "Disable or control dollar-delimited LaTeX math previews in Live Preview by note, folder, or tag without modifying note content.",
+  "description": "Disable or control dollar-delimited LaTeX and MathJax previews in Live Preview by note, folder, or tag without modifying note content.",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "check": "node --check src/main.js && node --check esbuild.config.mjs && node scripts/check.mjs",

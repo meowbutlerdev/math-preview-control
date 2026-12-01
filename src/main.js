@@ -1322,11 +1322,11 @@ class MathPreviewControlPlugin extends Plugin {
   }
 
   async removeStalePaths() {
-    const validFiles = new Set(this.app.vault.getMarkdownFiles().map((file) => file.path));
     let changed = false;
 
     for (const path of Object.keys(this.settings.noteOverrides)) {
-      if (!validFiles.has(path)) {
+      const abstractFile = this.app.vault.getAbstractFileByPath(path);
+      if (!(abstractFile instanceof TFile) || abstractFile.extension.toLowerCase() !== 'md') {
         delete this.settings.noteOverrides[path];
         changed = true;
       }
@@ -1517,7 +1517,51 @@ class MathPreviewControlPlugin extends Plugin {
           }
         }
 
-        forceLivePreviewRepaint() {
+        captureScrollAnchor() {
+          if (this.destroyed || !this.view?.scrollDOM || isNestedTableCellEditor(this.view)) {
+            return null;
+          }
+          try {
+            const scrollTop = this.view.scrollDOM.scrollTop;
+            if (scrollTop <= 2) {
+              return { atTop: true, anchorPos: 0, offsetWithinBlock: 0, fallbackScrollTop: scrollTop };
+            }
+            const block = this.view.lineBlockAtHeight(scrollTop);
+            return {
+              atTop: false,
+              anchorPos: block ? block.from : 0,
+              offsetWithinBlock: block ? Math.max(0, scrollTop - block.top) : 0,
+              fallbackScrollTop: scrollTop,
+            };
+          } catch (_error) {
+            return null;
+          }
+        }
+
+        restoreScrollAnchor(anchor) {
+          if (!anchor || this.destroyed || !this.view?.scrollDOM || isNestedTableCellEditor(this.view)) {
+            return;
+          }
+          try {
+            const scrollDOM = this.view.scrollDOM;
+            if (anchor.atTop) {
+              scrollDOM.scrollTop = 0;
+              return;
+            }
+            const docLen = this.view.state.doc.length;
+            const clampedPos = Math.min(Math.max(0, anchor.anchorPos), docLen);
+            const block = this.view.lineBlockAt(clampedPos);
+            const rawTarget = block
+              ? block.top + anchor.offsetWithinBlock
+              : anchor.fallbackScrollTop;
+            const maxScroll = Math.max(0, scrollDOM.scrollHeight - scrollDOM.clientHeight);
+            scrollDOM.scrollTop = Math.min(Math.max(0, rawTarget), maxScroll);
+          } catch (_error) {
+            // Ignore layout measurement errors if the view is detaching.
+          }
+        }
+
+        forceLivePreviewRepaint(scrollAnchor = null) {
           if (this.destroyed || !this.view) return;
           try {
             if (typeof ensureSyntaxTree === 'function') {
@@ -1531,9 +1575,17 @@ class MathPreviewControlPlugin extends Plugin {
 
           try {
             // Re-trigger Live Preview widget decoration plugins even when the editor is unfocused
-            // (e.g. toggled from Status Bar or File Explorer context menu).
-            this.view.dispatch({ selection: this.view.state.selection });
-            this.view.requestMeasure();
+            // without scrolling the viewport to the cursor.
+            this.view.dispatch({ selection: this.view.state.selection, scrollIntoView: false });
+            if (scrollAnchor) {
+              this.view.requestMeasure({
+                write: () => {
+                  this.restoreScrollAnchor(scrollAnchor);
+                },
+              });
+            } else {
+              this.view.requestMeasure();
+            }
           } catch (_error) {
             // Ignore transient dispatch errors if the view is detaching.
           }
@@ -1556,9 +1608,11 @@ class MathPreviewControlPlugin extends Plugin {
               );
 
               const stateChanged = shouldDisable !== this.applied;
+              const isRootEditor = !isNestedTableCellEditor(this.view);
+              const scrollAnchor = stateChanged && isRootEditor ? this.captureScrollAnchor() : null;
 
               if (stateChanged) {
-                if (!shouldDisable && !isNestedTableCellEditor(this.view)) {
+                if (!shouldDisable && isRootEditor) {
                   this.disconnectObserver();
                   this.restoreTableWidgets();
                 }
@@ -1568,19 +1622,29 @@ class MathPreviewControlPlugin extends Plugin {
                   effects: mathCompartment.reconfigure(
                     shouldDisable ? Prec.high(noMathExtension) : [],
                   ),
+                  scrollIntoView: false,
                 });
 
-                this.forceLivePreviewRepaint();
+                this.forceLivePreviewRepaint(scrollAnchor);
                 if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
                   window.requestAnimationFrame(() => {
-                    if (!this.destroyed && !this.applied) {
-                      this.forceLivePreviewRepaint();
+                    if (this.destroyed) return;
+                    if (!this.applied) {
+                      this.forceLivePreviewRepaint(scrollAnchor);
+                    } else if (scrollAnchor) {
+                      this.syncTableWidgets();
+                      this.restoreScrollAnchor(scrollAnchor);
+                    }
+                    if (scrollAnchor) {
+                      window.requestAnimationFrame(() => {
+                        this.restoreScrollAnchor(scrollAnchor);
+                      });
                     }
                   });
                 }
               }
 
-              if (!isNestedTableCellEditor(this.view)) {
+              if (isRootEditor) {
                 if (this.applied) {
                   this.connectObserver();
                   this.scheduleTableSync();
