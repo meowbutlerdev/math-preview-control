@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 - 2026-12-02
+
+- Add **Smart Math Guard** (enabled by default, individually configurable in settings):
+  - **Prevent single-`$` multiline bleed**: Requires inline `$...$` expressions to close on the same line so unclosed dollars (such as `%1$@`) never merge adjacent list items or break Markdown tables.
+  - **Ignore non-math `$` patterns**: Automatically skips common false positives including currency (`$19/mo`, `$10 ~ $20`), positional format specifiers (`%1$@`, `%2$u`), and shell variables (`$HOME`, `${VAR}`), including inside Live Preview tables.
+- Add **Hover / Cursor temporary math preview popover**: Hover over or place the cursor inside a valid LaTeX expression while Math Preview is disabled (`Off`, `Tables only`, or `Inline only`) to preview the rendered result in a lightweight floating popover (`Hover & cursor`, `Mouse hover only`, `Cursor position only`, or `Off`).
+
 ## 1.1.0 - 2026-12-01
 
 - Add granular Live Preview math modes across notes, folders, tags, and vault default:

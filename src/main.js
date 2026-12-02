@@ -23,6 +23,7 @@ const { Decoration, EditorView, ViewPlugin, WidgetType } = require('@codemirror/
 const VALID_MODES = new Set(['enabled', 'disabled', 'tables-only', 'inline-only']);
 const OFF_MODES = new Set(['disabled', 'tables-only', 'inline-only']);
 const HEADER_VISIBILITY_OPTIONS = new Set(['mobile', 'always', 'hidden']);
+const POPOVER_MODES = new Set(['hover-and-cursor', 'hover', 'cursor', 'off']);
 
 const DEFAULT_SETTINGS = {
   interfaceLanguage: 'auto',
@@ -30,6 +31,9 @@ const DEFAULT_SETTINGS = {
   preferredOffMode: 'disabled',
   showStatusBar: true,
   headerButtonVisibility: 'mobile',
+  guardSingleLineMath: true,
+  smartPatternFilter: true,
+  hoverPreviewMode: 'hover-and-cursor',
   disabledTags: [],
   tagMode: 'disabled',
   folderRules: {},
@@ -54,6 +58,18 @@ const STRINGS = {
     headerVisMobile: 'Mobile only (default)',
     headerVisAlways: 'Always (desktop & mobile)',
     headerVisHidden: 'Hidden',
+    smartHeading: 'Smart Math Guard & Hover Preview',
+    smartDesc: 'Prevent accidental dollar signs from breaking lines or tables when Math Preview is On, and inspect raw LaTeX expressions in a temporary popover when Math Preview is Off.',
+    guardSingleLineName: 'Prevent single-$ multiline bleed',
+    guardSingleLineDesc: 'Require inline $...$ expressions to close on the same line so unclosed dollars (such as %1$@) never merge adjacent list items or break Markdown tables.',
+    smartPatternName: 'Ignore non-math $ patterns',
+    smartPatternDesc: 'Automatically skip common non-math patterns such as currency ($19/mo, $10 ~ $20), format specifiers (%1$@, %2$u), and shell variables ($HOME, ${VAR}).',
+    hoverPreviewName: 'Temporary math preview popover',
+    hoverPreviewDesc: 'Show a floating rendered preview when hovering over or placing the cursor inside a valid LaTeX expression while Math Preview is disabled.',
+    popoverHoverAndCursor: 'Hover & cursor (default)',
+    popoverHoverOnly: 'Mouse hover only',
+    popoverCursorOnly: 'Cursor position only',
+    popoverOff: 'Off',
     modeEnabled: 'On (default rendering)',
     modeDisabled: 'Off (disable all)',
     modeTablesOnly: 'Tables only (disable in tables)',
@@ -168,6 +184,18 @@ const STRINGS = {
     headerVisMobile: '모바일에서만 표시 (기본값)',
     headerVisAlways: '항상 표시 (PC·모바일)',
     headerVisHidden: '숨김',
+    smartHeading: '스마트 수식 보호 및 임시 미리보기 팝오버',
+    smartDesc: '수식을 켠 상태에서 의도치 않은 $ 기호로 줄이나 표가 깨지는 것을 막아 주고, 수식을 꺼 둔 상태에서도 실제 LaTeX 식을 팝오버로 잠깐 확인할 수 있습니다.',
+    guardSingleLineName: '단일 $ 줄바꿈 침범 방지',
+    guardSingleLineDesc: '인라인 $...$ 수식이 같은 줄에서 닫힐 때만 렌더링해, %1$@ 등 닫히지 않은 $가 다음 목록·문단·표를 삼키는 현상을 차단합니다.',
+    smartPatternName: '비수식 $ 패턴 자동 예외',
+    smartPatternDesc: '통화($19/mo, $10 ~ $20), 포맷 지정자(%1$@, %2$u), 셸 변수($HOME, ${VAR}) 같은 비수식 패턴을 자동으로 건너뜁니다.',
+    hoverPreviewName: '호버/커서 임시 미리보기 팝오버',
+    hoverPreviewDesc: '수식 미리보기가 꺼진 영역에서 실제 LaTeX 식에 마우스를 올리거나 커서를 두면 작은 팝오버로 렌더링 결과를 보여 줍니다.',
+    popoverHoverAndCursor: '호버 및 커서 위치 (기본값)',
+    popoverHoverOnly: '마우스 호버만',
+    popoverCursorOnly: '커서 위치만',
+    popoverOff: '끔',
     modeEnabled: '켜기 (기본 렌더링)',
     modeDisabled: '전체 끄기',
     modeTablesOnly: '표 내부만 끄기',
@@ -366,14 +394,143 @@ function isNestedTableCellEditor(view) {
   return Boolean(view?.dom?.closest?.('.cm-table-widget'));
 }
 
-// --- Display block math ($$...$$) finder & widget for "inline-only" mode ---
+// --- Smart pattern detection & inline/block math scanning ---
+
+function countPrecedingBackslashes(text, index) {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) {
+    count += 1;
+  }
+  return count;
+}
+
+function isEscaped(text, index) {
+  return countPrecedingBackslashes(text, index) % 2 === 1;
+}
+
+function isFormatSpecifierDollar(text, dollarIndex) {
+  // Matches POSIX / Swift / printf positional specifiers like %1$@, %2$u, %1$lld, %1$.2f
+  const prefix = text.slice(Math.max(0, dollarIndex - 12), dollarIndex);
+  return /%\d+$/.test(prefix);
+}
+
+function isShellVariableDollar(text, dollarIndex) {
+  const rest = text.slice(dollarIndex);
+  // ${VAR} or $(cmd)
+  if (/^\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(rest)) return true;
+  if (/^\$\(/.test(rest)) return true;
+  // $HOME, $API_KEY, $_TEMP (2+ uppercase/underscore chars followed by delimiter/end)
+  if (/^\$(?:[A-Z][A-Z0-9_]{1,}|_[A-Z0-9_]+)(?=$|[\s/\\.,:;!?)'"\]}>])/.test(rest)) {
+    return true;
+  }
+  return false;
+}
+
+function isCurrencyAmountStart(text, dollarIndex) {
+  const rest = text.slice(dollarIndex);
+  // $19/mo, $190/yr, $1,200.50, $10k, $5M, $20 USD, etc.
+  if (/^\$\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?=$|[\s/.,:;!?)'"\]}>])/.test(rest)) {
+    return true;
+  }
+  if (/^\$\d+(?:\.\d{1,2})?(?:\/(?:mo|yr|wk|day|hr|month|year|week|hour)|[kKmMbB]\b|\s*(?:USD|KRW|EUR|GBP|JPY|CAD|AUD)\b)/.test(rest)) {
+    return true;
+  }
+  return false;
+}
+
+function isLikelyNonMathContent(tex) {
+  if (typeof tex !== 'string') return true;
+  const trimmed = tex.trim();
+  if (!trimmed) return true;
+  // Contains positional format specifier tail like @' into %2
+  if (/^[@a-zA-Z0-9._-]+['"]?\s+/.test(trimmed) && /%\d+$/.test(trimmed)) return true;
+  // Looks like currency prose span: "19/mo or " or "10 to " or "10 ~ "
+  if (/^\d+(?:[.,]\d+)?(?:\s*(?:\/(?:mo|yr|month|year)|to|or|and|~|-|–|—)\s*)/i.test(trimmed)) {
+    if (!/[\\^_{}=<>]/.test(trimmed)) return true;
+  }
+  return false;
+}
+
+function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true) {
+  if (typeof lineText !== 'string' || !lineText.includes('$')) return [];
+  const matches = [];
+  let i = 0;
+
+  while (i < lineText.length) {
+    const ch = lineText[i];
+
+    // Skip inline code spans (`...`).
+    if (ch === '`' && !isEscaped(lineText, i)) {
+      let ticks = 1;
+      while (i + ticks < lineText.length && lineText[i + ticks] === '`') ticks += 1;
+      const closeIndex = lineText.indexOf('`'.repeat(ticks), i + ticks);
+      if (closeIndex !== -1) {
+        i = closeIndex + ticks;
+        continue;
+      }
+    }
+
+    if (ch === '$' && !isEscaped(lineText, i)) {
+      if (lineText[i + 1] === '$') {
+        i += 2;
+        continue;
+      }
+
+      if (
+        useSmartFilter &&
+        (isFormatSpecifierDollar(lineText, i) ||
+          isShellVariableDollar(lineText, i) ||
+          isCurrencyAmountStart(lineText, i))
+      ) {
+        i += 1;
+        continue;
+      }
+
+      const nextChar = lineText[i + 1];
+      if (nextChar && !/\s/.test(nextChar)) {
+        let j = i + 1;
+        let foundClose = -1;
+        while (j < lineText.length) {
+          if (
+            lineText[j] === '$' &&
+            !isEscaped(lineText, j) &&
+            lineText[j - 1] &&
+            !/\s/.test(lineText[j - 1]) &&
+            !(lineText[j + 1] && /\d/.test(lineText[j + 1])) &&
+            !(useSmartFilter && isFormatSpecifierDollar(lineText, j))
+          ) {
+            foundClose = j;
+            break;
+          }
+          j += 1;
+        }
+        if (foundClose !== -1 && foundClose > i + 1) {
+          const tex = lineText.slice(i + 1, foundClose);
+          if (!useSmartFilter || !isLikelyNonMathContent(tex)) {
+            matches.push({
+              from: lineFrom + i,
+              to: lineFrom + foundClose + 1,
+              tex,
+              display: false,
+            });
+          }
+          i = foundClose + 1;
+          continue;
+        }
+      }
+    }
+
+    i += 1;
+  }
+
+  return matches;
+}
 
 function findDisplayMathBlocks(doc) {
   const blocks = [];
   const totalLines = doc.lines;
   let lineNo = 1;
 
-  // Skip YAML frontmatter if present on line 1.
   if (totalLines >= 2 && doc.line(1).text.trim() === '---') {
     for (let j = 2; j <= totalLines; j += 1) {
       if (doc.line(j).text.trim() === '---') {
@@ -392,7 +549,6 @@ function findDisplayMathBlocks(doc) {
     const text = line.text;
     const trimmed = text.trim();
 
-    // Track fenced code blocks so $$ inside code blocks is ignored.
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
@@ -424,6 +580,7 @@ function findDisplayMathBlocks(doc) {
         from: line.from,
         to: line.to,
         tex: singleLineMatch[1].trim(),
+        display: true,
       });
       lineNo += 1;
       continue;
@@ -449,6 +606,7 @@ function findDisplayMathBlocks(doc) {
             from: line.from,
             to: doc.line(endLineNo).to,
             tex,
+            display: true,
           });
         }
         lineNo = endLineNo + 1;
@@ -461,6 +619,171 @@ function findDisplayMathBlocks(doc) {
 
   return blocks;
 }
+
+function findTableLineNumbers(doc) {
+  const tableLines = new Set();
+  const totalLines = doc.lines;
+  let lineNo = 1;
+
+  if (totalLines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let j = 2; j <= totalLines; j += 1) {
+      if (doc.line(j).text.trim() === '---') {
+        lineNo = j + 1;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  while (lineNo <= totalLines) {
+    const trimmed = doc.line(lineNo).text.trim();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        lineNo += 1;
+        continue;
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        lineNo += 1;
+        continue;
+      }
+    }
+
+    if (
+      !inFence &&
+      lineNo > 1 &&
+      isTableDelimiterLine(trimmed) &&
+      isTableCandidateLine(doc.line(lineNo - 1).text)
+    ) {
+      tableLines.add(lineNo - 1);
+      tableLines.add(lineNo);
+      let nextLine = lineNo + 1;
+      while (nextLine <= totalLines && isTableCandidateLine(doc.line(nextLine).text)) {
+        tableLines.add(nextLine);
+        nextLine += 1;
+      }
+      lineNo = nextLine;
+      continue;
+    }
+
+    lineNo += 1;
+  }
+
+  return tableLines;
+}
+
+function findNonTableInlineMath(doc, blockRanges, useSmartFilter) {
+  const tableLines = findTableLineNumbers(doc);
+  const matches = [];
+  const totalLines = doc.lines;
+  let lineNo = 1;
+
+  if (totalLines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let j = 2; j <= totalLines; j += 1) {
+      if (doc.line(j).text.trim() === '---') {
+        lineNo = j + 1;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  while (lineNo <= totalLines) {
+    const line = doc.line(lineNo);
+    const trimmed = line.text.trim();
+
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        lineNo += 1;
+        continue;
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        lineNo += 1;
+        continue;
+      }
+    }
+
+    if (!inFence && !tableLines.has(lineNo)) {
+      const insideBlock = blockRanges.some(
+        (b) => line.from <= b.to && line.to >= b.from,
+      );
+      if (!insideBlock) {
+        for (const m of findInlineMathInLine(line.text, line.from, useSmartFilter)) {
+          matches.push(m);
+        }
+      }
+    }
+
+    lineNo += 1;
+  }
+
+  return matches;
+}
+
+function findMathAtPosition(doc, pos, options = {}) {
+  if (typeof pos !== 'number' || pos < 0 || pos > doc.length) return null;
+  const { allowBlock = true, allowInline = true, useSmartFilter = true } = options;
+
+  if (allowBlock) {
+    const blocks = findDisplayMathBlocks(doc);
+    for (const block of blocks) {
+      if (pos >= block.from && pos <= block.to) {
+        return block;
+      }
+    }
+  }
+
+  if (allowInline) {
+    const line = doc.lineAt(pos);
+    const inlineMatches = findInlineMathInLine(line.text, line.from, useSmartFilter);
+    for (const item of inlineMatches) {
+      if (pos >= item.from && pos <= item.to) {
+        return item;
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseRawMathString(rawText) {
+  if (typeof rawText !== 'string') return null;
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+    const tex = trimmed.slice(2, -2).trim();
+    if (!tex || isLikelyNonMathContent(tex)) return null;
+    return { tex, display: true };
+  }
+  if (trimmed.startsWith('$') && trimmed.endsWith('$') && trimmed.length > 2) {
+    const tex = trimmed.slice(1, -1).trim();
+    if (!tex || isLikelyNonMathContent(tex)) return null;
+    return { tex, display: false };
+  }
+  return null;
+}
+
+// --- MathJax widgets for block & guarded inline rendering ---
 
 let mathJaxReadyPromise = null;
 
@@ -536,71 +859,242 @@ class BlockMathWidget extends WidgetType {
   }
 }
 
-function buildBlockMathDecorations(state) {
-  if (!isLivePreview(state)) return Decoration.none;
-  const blocks = findDisplayMathBlocks(state.doc);
-  if (!blocks.length) return Decoration.none;
-
-  const ranges = state.selection.ranges;
-  const decorations = [];
-
-  for (const block of blocks) {
-    const cursorInside = ranges.some(
-      (range) => range.from <= block.to && range.to >= block.from,
-    );
-    if (cursorInside) continue;
-
-    decorations.push(
-      Decoration.replace({
-        widget: new BlockMathWidget(block.tex, block.from),
-        block: true,
-      }).range(block.from, block.to),
-    );
+class InlineMathWidget extends WidgetType {
+  constructor(tex, pos) {
+    super();
+    this.tex = tex;
+    this.pos = pos;
   }
 
-  return Decoration.set(decorations, true);
+  eq(other) {
+    return other instanceof InlineMathWidget && other.tex === this.tex;
+  }
+
+  toDOM(view) {
+    const container = document.createElement('span');
+    container.className = 'mpc-inline-math math math-inline is-loaded';
+
+    const renderIntoContainer = () => {
+      try {
+        if (typeof renderMath === 'function') {
+          const rendered = renderMath(this.tex, false);
+          container.textContent = '';
+          container.appendChild(rendered);
+          if (typeof finishRenderMath === 'function') {
+            void finishRenderMath();
+          }
+          return true;
+        }
+      } catch (_error) {
+        // Fall back to raw text if MathJax fails to render.
+      }
+      return false;
+    };
+
+    if (!renderIntoContainer()) {
+      container.textContent = `$${this.tex}$`;
+      void ensureMathJaxLoaded().then(() => {
+        if (container.isConnected) {
+          renderIntoContainer();
+        }
+      });
+    }
+
+    container.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      try {
+        const anchor = Math.min(Math.max(0, this.pos), view.state.doc.length);
+        view.dispatch({ selection: { anchor } });
+        view.focus();
+      } catch (_error) {
+        // Ignore if the view is detaching.
+      }
+    });
+
+    return container;
+  }
+
+  ignoreEvent() {
+    return false;
+  }
 }
 
-const blockMathPreviewField = StateField.define({
-  create(state) {
-    return buildBlockMathDecorations(state);
-  },
-  update(decorations, tr) {
-    if (
-      tr.docChanged ||
-      tr.selection ||
-      isLivePreview(tr.startState) !== isLivePreview(tr.state)
-    ) {
-      return buildBlockMathDecorations(tr.state);
-    }
-    return decorations;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+function createMathPreviewField(includeInline, useSmartFilter) {
+  const build = (state) => {
+    if (!isLivePreview(state)) return Decoration.none;
+    const blocks = findDisplayMathBlocks(state.doc);
+    const inlineMatches = includeInline
+      ? findNonTableInlineMath(state.doc, blocks, useSmartFilter)
+      : [];
 
-function isStreamTableLine(lineText) {
-  if (typeof lineText !== 'string') return false;
-  const trimmed = lineText.trim();
-  if (!trimmed) return false;
-  if (/^(`{3,}|~{3,})/.test(trimmed)) return false;
-  if (isTableDelimiterLine(trimmed)) return true;
-  if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) return true;
-  return false;
+    if (!blocks.length && !inlineMatches.length) return Decoration.none;
+
+    const ranges = state.selection.ranges;
+    const decorations = [];
+
+    for (const block of blocks) {
+      const cursorInside = ranges.some(
+        (range) => range.from <= block.to && range.to >= block.from,
+      );
+      if (cursorInside) continue;
+
+      decorations.push(
+        Decoration.replace({
+          widget: new BlockMathWidget(block.tex, block.from),
+          block: true,
+        }).range(block.from, block.to),
+      );
+    }
+
+    for (const item of inlineMatches) {
+      const cursorInside = ranges.some(
+        (range) => range.from <= item.to && range.to >= item.from,
+      );
+      if (cursorInside) continue;
+
+      decorations.push(
+        Decoration.replace({
+          widget: new InlineMathWidget(item.tex, item.from),
+        }).range(item.from, item.to),
+      );
+    }
+
+    return Decoration.set(decorations, true);
+  };
+
+  return StateField.define({
+    create: build,
+    update(decorations, tr) {
+      if (
+        tr.docChanged ||
+        tr.selection ||
+        isLivePreview(tr.startState) !== isLivePreview(tr.state)
+      ) {
+        return build(tr.state);
+      }
+      return decorations;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
+}
+
+const blockMathPreviewField = createMathPreviewField(false, true);
+const guardedMathPreviewFieldSmart = createMathPreviewField(true, true);
+const guardedMathPreviewFieldBasic = createMathPreviewField(true, false);
+
+// --- Floating temporary math preview popover ---
+
+class MathPreviewPopover {
+  constructor() {
+    this.el = null;
+    this.contentEl = null;
+    this.currentKey = '';
+  }
+
+  ensureElement() {
+    if (this.el && this.el.isConnected) return this.el;
+    if (typeof document === 'undefined' || !document.body) return null;
+    this.el = document.createElement('div');
+    this.el.className = 'mpc-math-popover is-hidden';
+    this.contentEl = document.createElement('div');
+    this.contentEl.className = 'mpc-math-popover-content';
+    this.el.appendChild(this.contentEl);
+    document.body.appendChild(this.el);
+    return this.el;
+  }
+
+  show(tex, display, anchorRect) {
+    if (!tex || !anchorRect) {
+      this.hide();
+      return;
+    }
+    const el = this.ensureElement();
+    if (!el || !this.contentEl) return;
+
+    const key = `${display ? 'D' : 'I'}:${tex}`;
+    if (this.currentKey !== key) {
+      this.currentKey = key;
+      this.contentEl.textContent = '';
+
+      const renderInto = () => {
+        try {
+          if (typeof renderMath === 'function') {
+            const rendered = renderMath(tex, Boolean(display));
+            this.contentEl.textContent = '';
+            this.contentEl.appendChild(rendered);
+            if (typeof finishRenderMath === 'function') {
+              void Promise.resolve(finishRenderMath()).then(() => {
+                if (this.currentKey === key && el.isConnected && !el.classList.contains('is-hidden')) {
+                  this.positionNear(anchorRect);
+                }
+              });
+            }
+            return true;
+          }
+        } catch (_error) {
+          // Ignore MathJax rendering errors.
+        }
+        return false;
+      };
+
+      if (!renderInto()) {
+        this.contentEl.textContent = display ? `$$${tex}$$` : `$${tex}$`;
+        void ensureMathJaxLoaded().then(() => {
+          if (this.currentKey === key && el.isConnected && !el.classList.contains('is-hidden')) {
+            renderInto();
+            this.positionNear(anchorRect);
+          }
+        });
+      }
+    }
+
+    el.classList.remove('is-hidden');
+    this.positionNear(anchorRect);
+  }
+
+  positionNear(rect) {
+    if (!this.el || typeof window === 'undefined') return;
+    const margin = 10;
+    const popRect = this.el.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+
+    let left = rect.left;
+    if (left + popRect.width > vw - margin) {
+      left = Math.max(margin, vw - popRect.width - margin);
+    }
+    left = Math.max(margin, left);
+
+    let top = rect.top - popRect.height - 8;
+    if (top < margin) {
+      top = rect.bottom + 8;
+    }
+    if (top + popRect.height > vh - margin) {
+      top = Math.max(margin, vh - popRect.height - margin);
+    }
+
+    this.el.style.left = `${Math.round(left)}px`;
+    this.el.style.top = `${Math.round(top)}px`;
+  }
+
+  hide() {
+    this.currentKey = '';
+    if (this.el) {
+      this.el.classList.add('is-hidden');
+    }
+  }
+
+  destroy() {
+    this.currentKey = '';
+    if (this.el) {
+      this.el.remove();
+      this.el = null;
+      this.contentEl = null;
+    }
+  }
 }
 
 // --- Markdown table & inline math helpers for Live Preview table widgets ---
-
-function countPrecedingBackslashes(text, index) {
-  let count = 0;
-  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) {
-    count += 1;
-  }
-  return count;
-}
-
-function isEscaped(text, index) {
-  return countPrecedingBackslashes(text, index) % 2 === 1;
-}
 
 function isTableDelimiterLine(line) {
   if (typeof line !== 'string') return false;
@@ -620,6 +1114,16 @@ function isTableCandidateLine(line) {
   return trimmed.includes('|');
 }
 
+function isStreamTableLine(lineText) {
+  if (typeof lineText !== 'string') return false;
+  const trimmed = lineText.trim();
+  if (!trimmed) return false;
+  if (/^(`{3,}|~{3,})/.test(trimmed)) return false;
+  if (isTableDelimiterLine(trimmed)) return true;
+  if (trimmed.startsWith('|') && trimmed.indexOf('|', 1) !== -1) return true;
+  return false;
+}
+
 function splitMarkdownTableRow(line) {
   let text = line.trim();
   if (text.startsWith('|')) text = text.slice(1);
@@ -634,7 +1138,6 @@ function splitMarkdownTableRow(line) {
   while (i < text.length) {
     const ch = text[i];
 
-    // Preserve inline code spans verbatim so pipes inside `...` do not split cells.
     if (ch === '`' && !isEscaped(text, i)) {
       let ticks = 1;
       while (i + ticks < text.length && text[i + ticks] === '`') ticks += 1;
@@ -661,7 +1164,7 @@ function splitMarkdownTableRow(line) {
   return cells;
 }
 
-function extractMathSpansFromCell(cellText) {
+function extractMathSpanDetailsFromCell(cellText) {
   if (typeof cellText !== 'string' || !cellText.includes('$')) return [];
 
   const spans = [];
@@ -670,7 +1173,6 @@ function extractMathSpansFromCell(cellText) {
   while (i < cellText.length) {
     const ch = cellText[i];
 
-    // Skip inline code spans (`...`).
     if (ch === '`' && !isEscaped(cellText, i)) {
       let ticks = 1;
       while (i + ticks < cellText.length && cellText[i + ticks] === '`') ticks += 1;
@@ -682,7 +1184,6 @@ function extractMathSpansFromCell(cellText) {
     }
 
     if (ch === '$' && !isEscaped(cellText, i)) {
-      // Check display math ($$...$$) first.
       if (cellText[i + 1] === '$') {
         let j = i + 2;
         let foundClose = -1;
@@ -694,7 +1195,8 @@ function extractMathSpansFromCell(cellText) {
           j += 1;
         }
         if (foundClose !== -1 && foundClose > i + 2) {
-          spans.push(cellText.slice(i, foundClose + 2));
+          const raw = cellText.slice(i, foundClose + 2);
+          spans.push({ raw, tex: cellText.slice(i + 2, foundClose), display: true, isFalsePositive: false });
           i = foundClose + 2;
           continue;
         }
@@ -702,7 +1204,6 @@ function extractMathSpansFromCell(cellText) {
         continue;
       }
 
-      // Inline math ($...$): opening $ must not be followed by whitespace.
       const nextChar = cellText[i + 1];
       if (nextChar && !/\s/.test(nextChar)) {
         let j = i + 1;
@@ -720,7 +1221,15 @@ function extractMathSpansFromCell(cellText) {
           j += 1;
         }
         if (foundClose !== -1 && foundClose > i + 1) {
-          spans.push(cellText.slice(i, foundClose + 1));
+          const raw = cellText.slice(i, foundClose + 1);
+          const tex = cellText.slice(i + 1, foundClose);
+          const isFalsePositive =
+            isFormatSpecifierDollar(cellText, i) ||
+            isFormatSpecifierDollar(cellText, foundClose) ||
+            isShellVariableDollar(cellText, i) ||
+            isCurrencyAmountStart(cellText, i) ||
+            isLikelyNonMathContent(tex);
+          spans.push({ raw, tex, display: false, isFalsePositive });
           i = foundClose + 1;
           continue;
         }
@@ -731,6 +1240,10 @@ function extractMathSpansFromCell(cellText) {
   }
 
   return spans;
+}
+
+function extractMathSpansFromCell(cellText) {
+  return extractMathSpanDetailsFromCell(cellText).map((item) => item.raw);
 }
 
 function findMarkdownTableNearLine(doc, approxLineNumber) {
@@ -760,7 +1273,6 @@ function findMarkdownTableNearLine(doc, approxLineNumber) {
 
   if (endLine - startLine < 1) return null;
 
-  // Locate the delimiter row inside the candidate block.
   let delimiterLine = -1;
   for (let lineNo = startLine + 1; lineNo <= endLine; lineNo += 1) {
     if (isTableDelimiterLine(doc.line(lineNo).text)) {
@@ -1053,6 +1565,81 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
           });
       });
 
+    // Smart Math Guard & Hover Preview section.
+    new Setting(containerEl)
+      .setName(this.plugin.t('smartHeading'))
+      .setDesc(this.plugin.t('smartDesc'))
+      .setHeading();
+
+    new Setting(containerEl)
+      .setName(this.plugin.t('guardSingleLineName'))
+      .setDesc(this.plugin.t('guardSingleLineDesc'))
+      .addToggle((toggle) => {
+        toggle
+          .setValue(this.plugin.settings.guardSingleLineMath)
+          .onChange(async (value) => {
+            const previous = this.plugin.settings.guardSingleLineMath;
+            this.plugin.settings.guardSingleLineMath = value;
+            try {
+              await this.plugin.persistData();
+              this.plugin.refreshAllEditors();
+            } catch (error) {
+              this.plugin.settings.guardSingleLineMath = previous;
+              toggle.setValue(previous);
+              console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+              new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+            }
+          });
+      });
+
+    new Setting(containerEl)
+      .setName(this.plugin.t('smartPatternName'))
+      .setDesc(this.plugin.t('smartPatternDesc'))
+      .addToggle((toggle) => {
+        toggle
+          .setValue(this.plugin.settings.smartPatternFilter)
+          .onChange(async (value) => {
+            const previous = this.plugin.settings.smartPatternFilter;
+            this.plugin.settings.smartPatternFilter = value;
+            try {
+              await this.plugin.persistData();
+              this.plugin.refreshAllEditors();
+            } catch (error) {
+              this.plugin.settings.smartPatternFilter = previous;
+              toggle.setValue(previous);
+              console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+              new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+            }
+          });
+      });
+
+    new Setting(containerEl)
+      .setName(this.plugin.t('hoverPreviewName'))
+      .setDesc(this.plugin.t('hoverPreviewDesc'))
+      .addDropdown((dropdown) => {
+        dropdown
+          .addOption('hover-and-cursor', this.plugin.t('popoverHoverAndCursor'))
+          .addOption('hover', this.plugin.t('popoverHoverOnly'))
+          .addOption('cursor', this.plugin.t('popoverCursorOnly'))
+          .addOption('off', this.plugin.t('popoverOff'))
+          .setValue(this.plugin.settings.hoverPreviewMode)
+          .onChange(async (value) => {
+            const previous = this.plugin.settings.hoverPreviewMode;
+            this.plugin.settings.hoverPreviewMode = POPOVER_MODES.has(value)
+              ? value
+              : 'hover-and-cursor';
+            try {
+              await this.plugin.persistData();
+              this.plugin.hideAllPopovers();
+            } catch (error) {
+              this.plugin.settings.hoverPreviewMode = previous;
+              dropdown.setValue(previous);
+              console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+              new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+            }
+          });
+      });
+
     // Automatic rules section.
     new Setting(containerEl)
       .setName(this.plugin.t('rulesHeading'))
@@ -1227,6 +1814,8 @@ class MathPreviewControlPlugin extends Plugin {
     this.viewActionButtons = new WeakMap();
     this.saveQueue = Promise.resolve();
     this.statusBarEl = null;
+    this.popover = new MathPreviewPopover();
+    this.popoverOwner = null;
 
     await this.loadSettings();
     void ensureMathJaxLoaded();
@@ -1252,10 +1841,14 @@ class MathPreviewControlPlugin extends Plugin {
   onunload() {
     this.isLoaded = false;
     for (const controller of this.controllers) {
-      controller.restoreTableWidgets();
-      controller.disconnectObserver();
+      controller.cleanup();
     }
     this.controllers.clear();
+    if (this.popover) {
+      this.popover.destroy();
+      this.popover = null;
+    }
+    this.popoverOwner = null;
     this.removeAllHeaderButtons();
   }
 
@@ -1342,6 +1935,20 @@ class MathPreviewControlPlugin extends Plugin {
       ? stored.headerButtonVisibility
       : DEFAULT_SETTINGS.headerButtonVisibility;
 
+    const guardSingleLineMath =
+      typeof stored.guardSingleLineMath === 'boolean'
+        ? stored.guardSingleLineMath
+        : DEFAULT_SETTINGS.guardSingleLineMath;
+
+    const smartPatternFilter =
+      typeof stored.smartPatternFilter === 'boolean'
+        ? stored.smartPatternFilter
+        : DEFAULT_SETTINGS.smartPatternFilter;
+
+    const hoverPreviewMode = POPOVER_MODES.has(stored.hoverPreviewMode)
+      ? stored.hoverPreviewMode
+      : DEFAULT_SETTINGS.hoverPreviewMode;
+
     const disabledTags = Array.isArray(stored.disabledTags)
       ? [...new Set(stored.disabledTags.map(normalizeTag).filter(Boolean))].sort()
       : [];
@@ -1384,6 +1991,9 @@ class MathPreviewControlPlugin extends Plugin {
       preferredOffMode,
       showStatusBar,
       headerButtonVisibility,
+      guardSingleLineMath,
+      smartPatternFilter,
+      hoverPreviewMode,
       disabledTags,
       tagMode,
       folderRules,
@@ -1408,13 +2018,15 @@ class MathPreviewControlPlugin extends Plugin {
       preferredOffMode: this.settings.preferredOffMode,
       showStatusBar: this.settings.showStatusBar,
       headerButtonVisibility: this.settings.headerButtonVisibility,
+      guardSingleLineMath: this.settings.guardSingleLineMath,
+      smartPatternFilter: this.settings.smartPatternFilter,
+      hoverPreviewMode: this.settings.hoverPreviewMode,
       disabledTags: [...this.settings.disabledTags].sort(),
       tagMode: this.settings.tagMode,
       folderRules: sortedFolders,
       noteOverrides: sortedOverrides,
     };
 
-    // Serialize writes so rapid toggles cannot let an older snapshot win.
     this.saveQueue = this.saveQueue
       .catch(() => undefined)
       .then(() => this.saveData(snapshot));
@@ -1619,8 +2231,14 @@ class MathPreviewControlPlugin extends Plugin {
       }
     });
 
-    this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.updateUiIndicators()));
-    this.registerEvent(this.app.workspace.on('file-open', () => this.updateUiIndicators()));
+    this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
+      this.hideAllPopovers();
+      this.updateUiIndicators();
+    }));
+    this.registerEvent(this.app.workspace.on('file-open', () => {
+      this.hideAllPopovers();
+      this.updateUiIndicators();
+    }));
     this.registerEvent(this.app.workspace.on('layout-change', () => this.updateUiIndicators()));
   }
 
@@ -1735,6 +2353,14 @@ class MathPreviewControlPlugin extends Plugin {
   updateUiIndicators() {
     this.updateStatusBar();
     this.syncHeaderButtons();
+  }
+
+  hideAllPopovers() {
+    for (const controller of this.controllers) {
+      controller.isHoveringMath = false;
+    }
+    this.popoverOwner = null;
+    if (this.popover) this.popover.hide();
   }
 
   registerVaultEvents() {
@@ -2001,7 +2627,6 @@ class MathPreviewControlPlugin extends Plugin {
       throw new Error('window.CodeMirror.getMode is unavailable');
     }
 
-    // HyperMD's math option is an internal Obsidian integration, not a stable public API.
     const noMathMode = codeMirror.getMode({}, {
       name: 'hypermd',
       math: false,
@@ -2020,8 +2645,6 @@ class MathPreviewControlPlugin extends Plugin {
 
     const noMathExtension = StreamLanguage.define(noMathMode);
 
-    // Table-only HyperMD wrapper: uses noMathMode on table rows so dollar signs
-    // never break table widget boundaries, and native mathMode on all non-table lines.
     const tableOnlyMode = {
       name: 'hypermd-table-no-math',
       startState() {
@@ -2068,7 +2691,7 @@ class MathPreviewControlPlugin extends Plugin {
 
   registerPerEditorExtension({ noMathExtension, tableNoMathExtension }) {
     const mathCompartment = new Compartment();
-    const blockMathCompartment = new Compartment();
+    const widgetCompartment = new Compartment();
     const plugin = this;
 
     const controllerExtension = ViewPlugin.fromClass(
@@ -2076,17 +2699,273 @@ class MathPreviewControlPlugin extends Plugin {
         constructor(view) {
           this.view = view;
           this.destroyed = false;
+          this.appliedSignature = '';
           this.appliedMode = 'enabled';
           this.refreshQueued = false;
           this.tableSyncQueued = false;
           this.isMutatingTables = false;
           this.observer = null;
+          this.hoverRaf = null;
+          this.cursorRaf = null;
+          this.isHoveringMath = false;
+
+          this.onMouseMove = this.handleMouseMove.bind(this);
+          this.onMouseLeave = this.handleMouseLeave.bind(this);
+          this.onScroll = this.handleScroll.bind(this);
+          this.onFocus = this.handleFocus.bind(this);
+          this.onBlur = this.handleBlur.bind(this);
+
+          if (this.view?.contentDOM) {
+            this.view.contentDOM.addEventListener('mousemove', this.onMouseMove);
+            this.view.contentDOM.addEventListener('mouseleave', this.onMouseLeave);
+            this.view.contentDOM.addEventListener('focus', this.onFocus, true);
+            this.view.contentDOM.addEventListener('blur', this.onBlur, true);
+          }
+          if (this.view?.scrollDOM) {
+            this.view.scrollDOM.addEventListener('scroll', this.onScroll, { passive: true });
+          }
+
           plugin.controllers.add(this);
           this.scheduleRefresh();
         }
 
         shouldSyncTables() {
-          return this.appliedMode !== 'enabled';
+          if (this.appliedMode !== 'enabled') return true;
+          return Boolean(plugin.settings.smartPatternFilter);
+        }
+
+        isHoverPopoverEnabled() {
+          const m = plugin.settings.hoverPreviewMode;
+          return m === 'hover-and-cursor' || m === 'hover';
+        }
+
+        isCursorPopoverEnabled() {
+          const m = plugin.settings.hoverPreviewMode;
+          return m === 'hover-and-cursor' || m === 'cursor';
+        }
+
+        getPopoverOptionsForEditor(isCursorTrigger = false) {
+          const isNested = isNestedTableCellEditor(this.view);
+          if (this.appliedMode === 'enabled') {
+            return null;
+          }
+          if (isNested) {
+            return { allowBlock: true, allowInline: true, useSmartFilter: true };
+          }
+          if (this.appliedMode === 'disabled') {
+            return { allowBlock: true, allowInline: true, useSmartFilter: true };
+          }
+          if (this.appliedMode === 'inline-only') {
+            // In inline-only mode, $ blocks become raw text when the cursor enters them,
+            // so allow cursor popover on $ blocks while keeping hover restricted to inline math.
+            return { allowBlock: Boolean(isCursorTrigger), allowInline: true, useSmartFilter: true };
+          }
+          return null;
+        }
+
+        computeAnchorRect(match, fallbackPos) {
+          try {
+            const startCoords = this.view.coordsAtPos(match.from);
+            const endCoords = this.view.coordsAtPos(match.to);
+            const fallbackCoords =
+              typeof fallbackPos === 'number' ? this.view.coordsAtPos(fallbackPos) : null;
+            const primary = startCoords || fallbackCoords || endCoords;
+            if (!primary) return null;
+            const secondary = endCoords || fallbackCoords || primary;
+            return {
+              left: Math.min(primary.left, secondary.left),
+              top: Math.min(primary.top, secondary.top),
+              right: Math.max(primary.right, secondary.right),
+              bottom: Math.max(primary.bottom, secondary.bottom),
+            };
+          } catch (_error) {
+            return null;
+          }
+        }
+
+        showPopover(tex, display, rect) {
+          if (!plugin.popover) return;
+          plugin.popoverOwner = this;
+          plugin.popover.show(tex, display, rect);
+        }
+
+        hidePopover(force = false) {
+          this.isHoveringMath = false;
+          if (force || plugin.popoverOwner === this) {
+            plugin.popoverOwner = null;
+            if (plugin.popover) plugin.popover.hide();
+          }
+        }
+
+        handleMouseLeave() {
+          this.isHoveringMath = false;
+          if (!this.isCursorPopoverEnabled()) {
+            this.hidePopover();
+          } else {
+            this.scheduleCursorPopover();
+          }
+        }
+
+        handleScroll() {
+          this.hidePopover(true);
+        }
+
+        handleFocus() {
+          if (this.isCursorPopoverEnabled()) {
+            this.scheduleCursorPopover();
+          }
+        }
+
+        handleBlur() {
+          if (!this.isHoveringMath) {
+            this.hidePopover();
+          }
+        }
+
+        handleMouseMove(event) {
+          if (this.destroyed || !this.isHoverPopoverEnabled() || !isInLivePreview(this.view)) {
+            return;
+          }
+          if (this.hoverRaf !== null) return;
+          const clientX = event.clientX;
+          const clientY = event.clientY;
+          const target = event.target;
+
+          const run = () => {
+            this.hoverRaf = null;
+            if (this.destroyed) return;
+            this.evaluateHoverAt(clientX, clientY, target);
+          };
+
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            this.hoverRaf = window.requestAnimationFrame(run);
+          } else {
+            this.hoverRaf = setTimeout(run, 16);
+          }
+        }
+
+        evaluateHoverAt(clientX, clientY, target) {
+          const isNested = isNestedTableCellEditor(this.view);
+
+          // If the root editor receives mousemove bubbled from an active nested table cell editor,
+          // let the nested cell controller handle it exclusively.
+          if (!isNested && target?.closest?.('.cm-table-widget .cm-editor')) {
+            return;
+          }
+
+          // 1. Check raw table-cell math elements (.mpc-raw-math-source).
+          const rawTableSpan = target?.closest?.('.mpc-raw-math-source');
+          if (rawTableSpan && this.appliedMode !== 'enabled') {
+            const parsed = parseRawMathString(rawTableSpan.textContent);
+            if (parsed) {
+              this.isHoveringMath = true;
+              this.showPopover(parsed.tex, parsed.display, rawTableSpan.getBoundingClientRect());
+              return;
+            }
+          }
+
+          // Do not run root-editor posAtCoords over table widgets (the table widget handles its own cells).
+          if (!isNested && target?.closest?.('.cm-table-widget')) {
+            if (this.isHoveringMath) {
+              this.hidePopover();
+            }
+            return;
+          }
+
+          // 2. Check raw CM6 editor text when math is disabled in this editor.
+          const opts = this.getPopoverOptionsForEditor(false);
+          if (!opts) {
+            if (this.isHoveringMath) {
+              this.hidePopover();
+            }
+            return;
+          }
+
+          let pos = null;
+          try {
+            pos = this.view.posAtCoords({ x: clientX, y: clientY });
+          } catch (_error) {
+            pos = null;
+          }
+
+          if (typeof pos === 'number') {
+            const match = findMathAtPosition(this.view.state.doc, pos, opts);
+            if (match) {
+              const rect = this.computeAnchorRect(match, pos);
+              if (rect) {
+                this.isHoveringMath = true;
+                this.showPopover(match.tex, match.display, rect);
+                return;
+              }
+            }
+          }
+
+          if (this.isHoveringMath) {
+            this.isHoveringMath = false;
+            if (this.isCursorPopoverEnabled()) {
+              this.scheduleCursorPopover();
+            } else {
+              this.hidePopover();
+            }
+          }
+        }
+
+        scheduleCursorPopover() {
+          if (this.destroyed || this.cursorRaf !== null) return;
+          const run = () => {
+            this.cursorRaf = null;
+            if (this.destroyed) return;
+            this.updateCursorPopover();
+          };
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            this.cursorRaf = window.requestAnimationFrame(run);
+          } else {
+            this.cursorRaf = setTimeout(run, 16);
+          }
+        }
+
+        updateCursorPopover() {
+          if (this.destroyed || !this.isCursorPopoverEnabled() || !isInLivePreview(this.view)) {
+            if (!this.isHoveringMath) this.hidePopover();
+            return;
+          }
+
+          const isNested = isNestedTableCellEditor(this.view);
+          const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+
+          // If focus is inside a nested table cell editor, let that cell's controller own the popover.
+          if (!isNested && activeEl?.closest?.('.cm-table-widget .cm-editor')) {
+            return;
+          }
+
+          const hasFocus =
+            this.view.hasFocus ||
+            Boolean(activeEl && this.view.dom && this.view.dom.contains(activeEl));
+
+          if (!hasFocus) {
+            if (!this.isHoveringMath) this.hidePopover();
+            return;
+          }
+
+          const opts = this.getPopoverOptionsForEditor(true);
+          if (!opts) {
+            if (!this.isHoveringMath) this.hidePopover();
+            return;
+          }
+
+          const head = this.view.state.selection.main.head;
+          const match = findMathAtPosition(this.view.state.doc, head, opts);
+          if (!match) {
+            if (!this.isHoveringMath) this.hidePopover();
+            return;
+          }
+
+          const rect = this.computeAnchorRect(match, head);
+          if (rect) {
+            this.showPopover(match.tex, match.display, rect);
+          } else if (!this.isHoveringMath) {
+            this.hidePopover();
+          }
         }
 
         update(update) {
@@ -2096,13 +2975,21 @@ class MathPreviewControlPlugin extends Plugin {
           const newLivePreview = isLivePreview(update.state);
 
           if (oldFile?.path !== newFile?.path || oldLivePreview !== newLivePreview) {
+            this.hidePopover();
             this.scheduleRefresh();
-          } else if (
+            return;
+          }
+
+          if (
             this.shouldSyncTables() &&
             !isNestedTableCellEditor(this.view) &&
             (update.docChanged || update.viewportChanged || update.selectionSet)
           ) {
             this.scheduleTableSync();
+          }
+
+          if (update.selectionSet || update.docChanged || update.focusChanged) {
+            this.scheduleCursorPopover();
           }
         }
 
@@ -2189,39 +3076,67 @@ class MathPreviewControlPlugin extends Plugin {
 
               const file = getEditorFile(this.view.state);
               const isRootEditor = !isNestedTableCellEditor(this.view);
-              const targetMode =
-                file && isInLivePreview(this.view)
-                  ? plugin.resolveMathState(file).mode
-                  : 'enabled';
+              const inLivePreview = Boolean(file && isInLivePreview(this.view));
+              const targetMode = inLivePreview
+                ? plugin.resolveMathState(file).mode
+                : 'enabled';
 
-              const modeChanged = targetMode !== this.appliedMode;
-              const scrollAnchor = modeChanged && isRootEditor ? this.captureScrollAnchor() : null;
+              const guardSingle = Boolean(plugin.settings.guardSingleLineMath);
+              const smartFilter = Boolean(plugin.settings.smartPatternFilter);
+              const useSmartGuard = inLivePreview && (guardSingle || smartFilter);
 
-              if (modeChanged) {
-                if (targetMode === 'enabled' && isRootEditor) {
+              const signature = `${inLivePreview ? 'LP' : 'SRC'}:${targetMode}:${guardSingle ? 1 : 0}:${smartFilter ? 1 : 0}`;
+              const changed = signature !== this.appliedSignature;
+              const scrollAnchor = changed && isRootEditor ? this.captureScrollAnchor() : null;
+
+              if (changed) {
+                this.hidePopover();
+                if (isRootEditor) {
                   this.disconnectObserver();
                   this.restoreTableWidgets();
                 }
 
+                this.appliedSignature = signature;
                 this.appliedMode = targetMode;
 
                 let langExtension = [];
-                if (!isRootEditor) {
-                  // Nested table cell editor: disable math for any non-enabled mode.
-                  langExtension = targetMode !== 'enabled' ? Prec.high(noMathExtension) : [];
-                } else if (targetMode === 'disabled' || targetMode === 'inline-only') {
-                  langExtension = Prec.high(noMathExtension);
-                } else if (targetMode === 'tables-only') {
-                  langExtension = Prec.high(tableNoMathExtension);
-                }
+                let mathWidgetExtension = [];
 
-                const mathWidgetExtension =
-                  isRootEditor && targetMode === 'inline-only' ? blockMathPreviewField : [];
+                if (!inLivePreview) {
+                  langExtension = [];
+                  mathWidgetExtension = [];
+                } else if (!isRootEditor) {
+                  // Nested table cell editor
+                  if (targetMode !== 'enabled') {
+                    langExtension = Prec.high(noMathExtension);
+                  }
+                } else if (targetMode === 'disabled') {
+                  langExtension = Prec.high(noMathExtension);
+                } else if (targetMode === 'inline-only') {
+                  langExtension = Prec.high(noMathExtension);
+                  mathWidgetExtension = blockMathPreviewField;
+                } else if (targetMode === 'tables-only') {
+                  if (useSmartGuard) {
+                    langExtension = Prec.high(noMathExtension);
+                    mathWidgetExtension = smartFilter
+                      ? guardedMathPreviewFieldSmart
+                      : guardedMathPreviewFieldBasic;
+                  } else {
+                    langExtension = Prec.high(tableNoMathExtension);
+                  }
+                } else if (targetMode === 'enabled' && useSmartGuard) {
+                  // Smart Math Guard: prevent multiline bleed & non-math false positives
+                  // while keeping all valid LaTeX rendered.
+                  langExtension = Prec.high(noMathExtension);
+                  mathWidgetExtension = smartFilter
+                    ? guardedMathPreviewFieldSmart
+                    : guardedMathPreviewFieldBasic;
+                }
 
                 this.view.dispatch({
                   effects: [
                     mathCompartment.reconfigure(langExtension),
-                    blockMathCompartment.reconfigure(mathWidgetExtension),
+                    widgetCompartment.reconfigure(mathWidgetExtension),
                   ],
                   scrollIntoView: false,
                 });
@@ -2242,12 +3157,15 @@ class MathPreviewControlPlugin extends Plugin {
                         this.restoreScrollAnchor(scrollAnchor);
                       });
                     }
+                    if (this.isCursorPopoverEnabled()) {
+                      this.scheduleCursorPopover();
+                    }
                   });
                 }
               }
 
               if (isRootEditor) {
-                if (this.shouldSyncTables()) {
+                if (inLivePreview && this.shouldSyncTables()) {
                   this.connectObserver();
                   this.scheduleTableSync();
                 } else {
@@ -2304,6 +3222,12 @@ class MathPreviewControlPlugin extends Plugin {
           const widgets = this.view.contentDOM.querySelectorAll('.cm-table-widget');
           if (!widgets.length) return;
 
+          const disableAllInTables = this.appliedMode !== 'enabled';
+          const filterFalsePositivesOnly =
+            this.appliedMode === 'enabled' && Boolean(plugin.settings.smartPatternFilter);
+
+          if (!disableAllInTables && !filterFalsePositivesOnly) return;
+
           this.isMutatingTables = true;
           try {
             const doc = this.view.state.doc;
@@ -2335,21 +3259,31 @@ class MathPreviewControlPlugin extends Plugin {
                   if (!mathElements.length) return;
 
                   const mdCell = mdRow && typeof mdRow[colIndex] === 'string' ? mdRow[colIndex] : null;
-                  const rawSpans = mdCell ? extractMathSpansFromCell(mdCell) : [];
+                  const spanDetails = mdCell ? extractMathSpanDetailsFromCell(mdCell) : [];
 
                   mathElements.forEach((mathEl, mathIndex) => {
-                    const rawText = rawSpans[mathIndex] || extractMathFallback(mathEl);
-                    if (!rawText) return;
+                    const detail = spanDetails[mathIndex] || null;
+                    const rawText = detail ? detail.raw : extractMathFallback(mathEl);
 
-                    mathEl.classList.add('mpc-raw-math-active');
-                    let sourceEl = mathEl.querySelector(':scope > .mpc-raw-math-source');
-                    if (!sourceEl) {
-                      sourceEl = document.createElement('span');
-                      sourceEl.className = 'mpc-raw-math-source';
-                      mathEl.appendChild(sourceEl);
-                    }
-                    if (sourceEl.textContent !== rawText) {
-                      sourceEl.textContent = rawText;
+                    const shouldShowRaw = disableAllInTables
+                      ? Boolean(rawText)
+                      : Boolean(detail && detail.isFalsePositive && rawText);
+
+                    if (shouldShowRaw) {
+                      mathEl.classList.add('mpc-raw-math-active');
+                      let sourceEl = mathEl.querySelector(':scope > .mpc-raw-math-source');
+                      if (!sourceEl) {
+                        sourceEl = document.createElement('span');
+                        sourceEl.className = 'mpc-raw-math-source';
+                        mathEl.appendChild(sourceEl);
+                      }
+                      if (sourceEl.textContent !== rawText) {
+                        sourceEl.textContent = rawText;
+                      }
+                    } else if (mathEl.classList.contains('mpc-raw-math-active')) {
+                      mathEl.classList.remove('mpc-raw-math-active');
+                      const sourceEl = mathEl.querySelector(':scope > .mpc-raw-math-source');
+                      if (sourceEl) sourceEl.remove();
                     }
                   });
                 });
@@ -2375,10 +3309,40 @@ class MathPreviewControlPlugin extends Plugin {
           }
         }
 
-        destroy() {
+        cleanup() {
           this.destroyed = true;
+          if (this.hoverRaf !== null) {
+            if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+              window.cancelAnimationFrame(this.hoverRaf);
+            } else {
+              clearTimeout(this.hoverRaf);
+            }
+            this.hoverRaf = null;
+          }
+          if (this.cursorRaf !== null) {
+            if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+              window.cancelAnimationFrame(this.cursorRaf);
+            } else {
+              clearTimeout(this.cursorRaf);
+            }
+            this.cursorRaf = null;
+          }
+          if (this.view?.contentDOM) {
+            this.view.contentDOM.removeEventListener('mousemove', this.onMouseMove);
+            this.view.contentDOM.removeEventListener('mouseleave', this.onMouseLeave);
+            this.view.contentDOM.removeEventListener('focus', this.onFocus, true);
+            this.view.contentDOM.removeEventListener('blur', this.onBlur, true);
+          }
+          if (this.view?.scrollDOM) {
+            this.view.scrollDOM.removeEventListener('scroll', this.onScroll);
+          }
           this.disconnectObserver();
           this.restoreTableWidgets();
+          this.hidePopover();
+        }
+
+        destroy() {
+          this.cleanup();
           plugin.controllers.delete(this);
         }
       },
@@ -2386,7 +3350,7 @@ class MathPreviewControlPlugin extends Plugin {
 
     this.registerEditorExtension([
       mathCompartment.of([]),
-      blockMathCompartment.of([]),
+      widgetCompartment.of([]),
       controllerExtension,
     ]);
   }
@@ -2572,10 +3536,16 @@ module.exports._internals = {
   isTableCandidateLine,
   splitMarkdownTableRow,
   extractMathSpansFromCell,
-  findMarkdownTableNearLine,
+  extractMathSpanDetailsFromCell,
+  findInlineMathInLine,
   findDisplayMathBlocks,
+  findMathAtPosition,
+  parseRawMathString,
+  isFormatSpecifierDollar,
+  isShellVariableDollar,
+  isCurrencyAmountStart,
+  isLikelyNonMathContent,
   getAncestorFolderPaths,
   isDescendantPath,
   parseTagList,
 };
-

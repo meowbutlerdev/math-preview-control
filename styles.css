@@ -1,4 +1,4 @@
-/* Math Preview Control - Live Preview table raw math, block math & UI styles */
+/* Math Preview Control - Live Preview table raw math, widgets, popover & UI styles */
 
 .markdown-source-view.is-live-preview .cm-table-widget .math.mpc-raw-math-active > :not(.mpc-raw-math-source) {
   display: none;
@@ -25,6 +25,9 @@
   overflow-x: auto;
 }
 
+.mpc-inline-math {
+  cursor: pointer;
+}
 
 .mpc-block-math-fallback {
   font-family: var(--font-monospace);
@@ -32,6 +35,33 @@
   color: var(--text-muted);
   white-space: pre-wrap;
   text-align: left;
+}
+
+.mpc-math-popover {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  border-radius: var(--radius-m, 8px);
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+  box-shadow: var(--shadow-s);
+  pointer-events: none;
+  overflow: visible;
+  box-sizing: border-box;
+  font-size: var(--font-text-size, 1rem);
+  line-height: 1.5;
+}
+
+.mpc-math-popover.is-hidden {
+  display: none;
+}
+
+.mpc-math-popover-content {
+  display: block;
+  overflow: visible;
 }
 
 .status-bar-item.mpc-status-bar-item {

@@ -13,6 +13,8 @@ With Math Preview Control, you can turn off Live Preview math for affected notes
 ## Features
 
 - **Four Live Preview math modes**: Choose between **On** (default rendering), **Off** (disable all), **Tables only** (disable math only inside Live Preview Markdown tables), and **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks rendered).
+- **Smart Math Guard**: Even when Math Preview is **On**, prevents single-`$` multiline bleed (so unclosed `$` never merges list items or breaks tables) and automatically skips common non-math `$` patterns such as currency (`$19/mo`, `$10 ~ $20`), format specifiers (`%1$@`, `%2$u`), and shell variables (`$HOME`, `${VAR}`). Both guards can be toggled independently in settings.
+- **Hover / Cursor temporary math popover**: While Math Preview is disabled (`Off`, `Tables only`, or `Inline only`), hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover.
 - **Per-note quick toggle**: Toggle between **On** and your preferred off mode from the Command Palette, the bottom status bar indicator, the mobile editor header action button, or select any of the four modes from the **Math Preview** File Explorer right-click submenu.
 - **Mobile header button**: Displays a quick-toggle icon in the note header action bar on mobile by default (configurable to `Mobile only`, `Always`, or `Hidden`).
 - **Folder & tag rules**: Assign any mode to specific folders—via the File Explorer right-click submenu or plugin settings—and configure a tag rule mode for notes matching specified tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
