@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 - 2026-12-02
+
+- Lower `minAppVersion` from `1.15.1` to `1.6.2` after verifying full compatibility on Obsidian 1.6.2.
+
 ## 1.2.0 - 2026-12-02
 
 - Add **Smart Math Guard** (enabled by default, individually configurable in settings):
