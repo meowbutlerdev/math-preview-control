@@ -4,6 +4,7 @@ const {
   Setting,
   Notice,
   Modal,
+  Menu,
   TFile,
   TFolder,
   Platform,
@@ -34,6 +35,7 @@ const DEFAULT_SETTINGS = {
   guardSingleLineMath: true,
   smartPatternFilter: true,
   hoverPreviewMode: 'hover-and-cursor',
+  readFrontmatterProperty: false,
   disabledTags: [],
   tagMode: 'disabled',
   folderRules: {},
@@ -63,7 +65,7 @@ const STRINGS = {
     guardSingleLineName: 'Prevent single-$ multiline bleed',
     guardSingleLineDesc: 'Require inline $...$ expressions to close on the same line so unclosed dollars (such as %1$@) never merge adjacent list items or break Markdown tables.',
     smartPatternName: 'Ignore non-math $ patterns',
-    smartPatternDesc: 'Automatically skip common non-math patterns such as currency ($19/mo, $10 ~ $20), format specifiers (%1$@, %2$u), and shell variables ($HOME, ${VAR}).',
+    smartPatternDesc: 'Automatically skip common non-math patterns such as currency ($19/mo, $10 ~ $20), format specifiers (%1$@, %2$u), shell/script variables ($HOME, ${VAR}, $env:PATH), and regex capture groups ($1, $2).',
     hoverPreviewName: 'Temporary math preview popover',
     hoverPreviewDesc: 'Show a floating rendered preview when hovering over or placing the cursor inside a valid LaTeX expression while Math Preview is disabled.',
     popoverHoverAndCursor: 'Hover & cursor (default)',
@@ -78,8 +80,10 @@ const STRINGS = {
     modeShortDisabled: 'Off',
     modeShortTablesOnly: 'Tables Off',
     modeShortInlineOnly: 'Inline Off',
-    rulesHeading: 'Automatic rules (folders & tags)',
-    rulesDesc: 'Priority order: Per-note override → Deepest folder rule → Tag rule → Vault default. You can also right-click any note or folder in the File Explorer.',
+    rulesHeading: 'Automatic rules (frontmatter, folders & tags)',
+    rulesDesc: 'Priority order: Per-note override → Frontmatter (optional) → Deepest folder rule → Tag rule → Vault default. You can also right-click any note or folder in the File Explorer.',
+    readFrontmatterName: 'Read frontmatter property (math-preview)',
+    readFrontmatterDesc: 'Optional read-only rule. When enabled, notes with a math-preview property (on, off, tables-only, or inline-only) use that mode unless overridden per note. The plugin never writes to frontmatter.',
     disabledTagsName: 'Apply mode for tags',
     disabledTagsDesc: 'Comma-separated tags (with or without #). Notes with any matching tag (including nested subtags) automatically use the tag mode below.',
     disabledTagsPlaceholder: 'e.g. no-math, i18n, code-docs',
@@ -121,9 +125,12 @@ const STRINGS = {
     confirmDisable: 'Disable across vault',
     confirmEnable: 'Enable across vault',
     commandToggle: 'Toggle Math Preview for Current Note',
+    commandSetEnabled: 'Set Current Note to On (Default Math Rendering)',
+    commandSetDisabled: 'Set Current Note to Off (Disable All Math Preview)',
     commandSetTablesOnly: 'Set Current Note to Tables-Only Mode (Disable Math in Tables)',
     commandSetInlineOnly: 'Set Current Note to Inline-Only Mode (Keep $$ Blocks)',
     commandResetOverride: 'Reset Math Preview Override for Current Note',
+    commandEscapeSelection: 'Escape Non-Math $ in Selection',
     commandDisableAll: 'Disable Math Preview for All Notes in Vault',
     commandEnableAll: 'Enable Math Preview for All Notes in Vault',
     menuRootTitle: 'Math Preview',
@@ -138,8 +145,9 @@ const STRINGS = {
     menuFolderInlineOnly: 'Folder: Inline only (keep $$)',
     menuClearFolderRule: 'Clear folder rule',
     statusBarPrefix: 'Math: {mode}',
-    statusTooltip: 'Live Preview math: {mode} ({reason}). Click to toggle for this note.',
+    statusTooltip: 'Live Preview math: {mode} ({reason}). Click to toggle, right-click to choose mode.',
     reasonNote: 'this note override',
+    reasonFrontmatter: 'frontmatter: {detail}',
     reasonFolder: 'folder rule: {detail}',
     reasonTag: 'tag rule: {detail}',
     reasonDefault: 'vault default',
@@ -154,6 +162,8 @@ const STRINGS = {
     noticeFolderCleared: 'Cleared Math Preview rule for folder “{path}”.',
     noticeFolderClearedOverwrite: 'Cleared Math Preview rule for folder “{path}” ({count} child rule(s) also cleared).',
     noticeOverridesCleared: 'Cleared {count} per-note override(s).',
+    noticeEscapedDollars: 'Escaped {count} non-math $ character(s) in selection.',
+    noticeNoDollarsToEscape: 'No unescaped non-math $ characters found in selection.',
     noticeToggleError: 'Could not update Math Preview for “{name}”.',
     noticeBulkDone: 'Vault default set to {action} Math Preview ({count} override(s) cleared).',
     noticeSaveError: 'Could not save plugin settings. See the developer console for details.',
@@ -189,7 +199,7 @@ const STRINGS = {
     guardSingleLineName: '단일 $ 줄바꿈 침범 방지',
     guardSingleLineDesc: '인라인 $...$ 수식이 같은 줄에서 닫힐 때만 렌더링해, %1$@ 등 닫히지 않은 $가 다음 목록·문단·표를 삼키는 현상을 차단합니다.',
     smartPatternName: '비수식 $ 패턴 자동 예외',
-    smartPatternDesc: '통화($19/mo, $10 ~ $20), 포맷 지정자(%1$@, %2$u), 셸 변수($HOME, ${VAR}) 같은 비수식 패턴을 자동으로 건너뜁니다.',
+    smartPatternDesc: '통화($19/mo, $10 ~ $20), 포맷 지정자(%1$@, %2$u), 셸·스크립트 변수($HOME, ${VAR}, $env:PATH), 정규식 캡처 그룹($1, $2) 같은 비수식 패턴을 자동으로 건너뜁니다.',
     hoverPreviewName: '호버/커서 임시 미리보기 팝오버',
     hoverPreviewDesc: '수식 미리보기가 꺼진 영역에서 실제 LaTeX 식에 마우스를 올리거나 커서를 두면 작은 팝오버로 렌더링 결과를 보여 줍니다.',
     popoverHoverAndCursor: '호버 및 커서 위치 (기본값)',
@@ -204,8 +214,10 @@ const STRINGS = {
     modeShortDisabled: '끔',
     modeShortTablesOnly: '표 끔',
     modeShortInlineOnly: '인라인 끔',
-    rulesHeading: '자동 규칙 (폴더 및 태그)',
-    rulesDesc: '우선순위: 노트별 설정 → 가장 가까운 폴더 규칙 → 태그 규칙 → 보관함 기본값. 파일 탐색기에서 노트나 폴더를 우클릭해서도 바로 설정할 수 있습니다.',
+    rulesHeading: '자동 규칙 (Frontmatter, 폴더 및 태그)',
+    rulesDesc: '우선순위: 노트별 설정 → Frontmatter(선택) → 가장 가까운 폴더 규칙 → 태그 규칙 → 보관함 기본값. 파일 탐색기에서 노트나 폴더를 우클릭해서도 바로 설정할 수 있습니다.',
+    readFrontmatterName: 'Frontmatter 속성 읽기 (math-preview)',
+    readFrontmatterDesc: '선택적 읽기 전용 규칙입니다. 켜면 노트의 math-preview 속성(on, off, tables-only, inline-only)을 읽어 적용하며, 노트 개별 설정이 있으면 그 설정이 우선합니다. 플러그인은 frontmatter를 자동으로 수정하지 않습니다.',
     disabledTagsName: '규칙을 적용할 태그',
     disabledTagsDesc: '쉼표로 구분해 입력하세요(# 생략 가능). 해당 태그나 하위 태그가 포함된 노트에 아래 태그 규칙 모드가 자동 적용됩니다.',
     disabledTagsPlaceholder: '예: no-math, i18n, code-docs',
@@ -247,9 +259,12 @@ const STRINGS = {
     confirmDisable: '보관함 전체에서 끄기',
     confirmEnable: '보관함 전체에서 켜기',
     commandToggle: '현재 노트의 수식 미리보기 전환',
+    commandSetEnabled: '현재 노트를 켜기(기본 렌더링) 모드로 설정',
+    commandSetDisabled: '현재 노트를 전체 끄기 모드로 설정',
     commandSetTablesOnly: '현재 노트를 표 내부만 끄기 모드로 설정',
     commandSetInlineOnly: '현재 노트를 인라인($)만 끄기(블록 $$ 유지) 모드로 설정',
     commandResetOverride: '현재 노트의 수식 미리보기 예외 초기화',
+    commandEscapeSelection: '선택 영역의 비수식 $ 안전 이스케이프',
     commandDisableAll: '보관함의 모든 노트에서 수식 미리보기 끄기',
     commandEnableAll: '보관함의 모든 노트에서 수식 미리보기 켜기',
     menuRootTitle: '수식 미리보기',
@@ -264,8 +279,9 @@ const STRINGS = {
     menuFolderInlineOnly: '이 폴더: 인라인($)만 끄기',
     menuClearFolderRule: '이 폴더 규칙 삭제',
     statusBarPrefix: '수식: {mode}',
-    statusTooltip: '실시간 미리보기 수식: {mode} ({reason}). 클릭해 현재 노트 상태를 전환합니다.',
+    statusTooltip: '실시간 미리보기 수식: {mode} ({reason}). 클릭해 전환, 우클릭해 모드를 선택합니다.',
     reasonNote: '노트 개별 설정',
+    reasonFrontmatter: 'frontmatter 속성: {detail}',
     reasonFolder: '폴더 규칙: {detail}',
     reasonTag: '태그 규칙: {detail}',
     reasonDefault: '보관함 기본값',
@@ -280,6 +296,8 @@ const STRINGS = {
     noticeFolderCleared: '“{path}” 폴더의 수식 미리보기 규칙을 삭제했습니다.',
     noticeFolderClearedOverwrite: '“{path}” 폴더와 하위 규칙 {count}개를 함께 삭제했습니다.',
     noticeOverridesCleared: '노트별 예외 설정 {count}개를 초기화했습니다.',
+    noticeEscapedDollars: '선택 영역에서 비수식 $ {count}개를 안전하게 이스케이프했습니다.',
+    noticeNoDollarsToEscape: '선택 영역에 이스케이프할 비수식 $가 없습니다.',
     noticeToggleError: '“{name}” 노트의 수식 미리보기 설정을 변경하지 못했습니다.',
     noticeBulkDone: '보관함 기본값을 {action}로 설정했습니다(노트 예외 {count}개 초기화).',
     noticeSaveError: '플러그인 설정을 저장하지 못했습니다. 개발자 콘솔에서 자세한 내용을 확인하세요.',
@@ -368,6 +386,26 @@ function isValidOffMode(value) {
   return OFF_MODES.has(value);
 }
 
+function parseFrontmatterMathMode(value) {
+  if (value === true) return 'enabled';
+  if (value === false) return 'disabled';
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'enabled' || normalized === 'on' || normalized === 'true') {
+    return 'enabled';
+  }
+  if (normalized === 'disabled' || normalized === 'off' || normalized === 'false') {
+    return 'disabled';
+  }
+  if (normalized === 'tables-only' || normalized === 'tables') {
+    return 'tables-only';
+  }
+  if (normalized === 'inline-only' || normalized === 'inline') {
+    return 'inline-only';
+  }
+  return null;
+}
+
 function getEditorFile(state) {
   try {
     const info = state.field(editorInfoField, false);
@@ -416,11 +454,21 @@ function isFormatSpecifierDollar(text, dollarIndex) {
 
 function isShellVariableDollar(text, dollarIndex) {
   const rest = text.slice(dollarIndex);
-  // ${VAR} or $(cmd)
-  if (/^\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(rest)) return true;
+  // ${VAR}, ${app.name}, or $(cmd)
+  if (/^\$\{[A-Za-z_][A-Za-z0-9_.-]*\}/.test(rest)) return true;
   if (/^\$\(/.test(rest)) return true;
-  // $HOME, $API_KEY, $_TEMP (2+ uppercase/underscore chars followed by delimiter/end)
-  if (/^\$(?:[A-Z][A-Z0-9_]{1,}|_[A-Z0-9_]+)(?=$|[\s/\\.,:;!?)'"\]}>])/.test(rest)) {
+  // PowerShell scoped variables: $env:PATH, $global:var
+  if (/^\$[A-Za-z_][A-Za-z0-9_]*:[A-Za-z0-9_]+/.test(rest)) return true;
+  // PHP object property access: $this->prop, $user->name
+  if (/^\$[a-z][A-Za-z0-9_]*->[A-Za-z_]/.test(rest)) return true;
+  // Shell path variables: $home/bin, $dir/file.txt
+  if (/^\$[a-z][A-Za-z0-9_]{1,}\/[A-Za-z0-9_.-]+/.test(rest)) return true;
+  // $HOME, $API_KEY, $_TEMP, $_var (2+ uppercase or leading underscore followed by delimiter/end)
+  if (/^\$(?:[A-Z][A-Z0-9_]{1,}|_[A-Za-z0-9_]+)(?=$|[\s/\\.,:;!?)'"\]}>])/.test(rest)) {
+    return true;
+  }
+  // Regex capture groups followed by non-math delimiter/end: ($1), '$1', $1, $1/foo, $1.
+  if (/^\$\d{1,2}(?=$|[/\\,;!?)'"\]}>]|\.(?=$|\s))/.test(rest)) {
     return true;
   }
   return false;
@@ -428,11 +476,28 @@ function isShellVariableDollar(text, dollarIndex) {
 
 function isCurrencyAmountStart(text, dollarIndex) {
   const rest = text.slice(dollarIndex);
-  // $19/mo, $190/yr, $1,200.50, $10k, $5M, $20 USD, etc.
+  // Comma-formatted currency: $1,200.50
   if (/^\$\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?=$|[\s/.,:;!?)'"\]}>])/.test(rest)) {
     return true;
   }
+  // Unit-suffixed currency: $19/mo, $190/yr, $10k, $5M, $20 USD
   if (/^\$\d+(?:\.\d{1,2})?(?:\/(?:mo|yr|wk|day|hr|month|year|week|hour)|[kKmMbB]\b|\s*(?:USD|KRW|EUR|GBP|JPY|CAD|AUD)\b)/.test(rest)) {
+    return true;
+  }
+  // Exact 2-decimal price not followed by math operators: $19.99
+  if (/^\$\d+\.\d{2}(?=$|[\s/,:;!?)'"\]}>]|\.(?=$|\s))(?!\s*[+\-*/=<>^_\\])/.test(rest)) {
+    return true;
+  }
+  // Currency range start: $5 ~ $10, $10 - $20, $5 to $10
+  if (/^\$\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:~|-|–|—|to)\s*\$\d+/i.test(rest)) {
+    return true;
+  }
+  // Currency range end (second amount in a range like $5 ~ $10)
+  const prefix = text.slice(Math.max(0, dollarIndex - 28), dollarIndex);
+  if (
+    /\$\d+(?:,\d{3})*(?:\.\d{1,2})?\s*(?:~|-|–|—|to)\s*$/i.test(prefix) &&
+    /^\$\d+(?:,\d{3})*(?:\.\d{1,2})?(?=$|[\s/.,:;!?)'"\]}>])/.test(rest)
+  ) {
     return true;
   }
   return false;
@@ -526,6 +591,15 @@ function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true) {
   return matches;
 }
 
+function stripBlockquotePrefix(text) {
+  if (typeof text !== 'string') return { prefix: '', content: '', quoteDepth: 0 };
+  const match = text.match(/^(\s*(?:>\s*)+)(.*)$/);
+  if (!match) return { prefix: '', content: text, quoteDepth: 0 };
+  const prefix = match[1];
+  const quoteDepth = (prefix.match(/>/g) || []).length;
+  return { prefix, content: match[2], quoteDepth };
+}
+
 function findDisplayMathBlocks(doc) {
   const blocks = [];
   const totalLines = doc.lines;
@@ -546,8 +620,8 @@ function findDisplayMathBlocks(doc) {
 
   while (lineNo <= totalLines) {
     const line = doc.line(lineNo);
-    const text = line.text;
-    const trimmed = text.trim();
+    const { prefix, content, quoteDepth } = stripBlockquotePrefix(line.text);
+    const trimmed = content.trim();
 
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
@@ -573,40 +647,56 @@ function findDisplayMathBlocks(doc) {
       continue;
     }
 
-    // Single-line display math block: $$...$$
-    const singleLineMatch = text.match(/^\s*\$\$(.+?)\$\$\s*$/);
+    // Single-line display math block: $$...$$ (including inside callouts/blockquotes)
+    const singleLineMatch = content.match(/^\s*\$\$(.+?)\$\$\s*$/);
     if (singleLineMatch && singleLineMatch[1].trim().length > 0) {
       blocks.push({
-        from: line.from,
+        from: quoteDepth > 0 ? line.from + prefix.length : line.from,
         to: line.to,
         tex: singleLineMatch[1].trim(),
         display: true,
+        inBlockquote: quoteDepth > 0,
+        isMultiline: false,
       });
       lineNo += 1;
       continue;
     }
 
-    // Multi-line display math block: opening $$ on its own line.
-    if (/^\s*\$\$\s*$/.test(text)) {
+    // Multi-line display math block: opening $$ on its own line (including inside callouts/blockquotes).
+    if (/^\s*\$\$\s*$/.test(content)) {
       let endLineNo = -1;
       const bodyLines = [];
       for (let j = lineNo + 1; j <= totalLines; j += 1) {
-        const nextText = doc.line(j).text;
-        if (/^\s*\$\$\s*$/.test(nextText)) {
-          endLineNo = j;
-          break;
+        const nextLine = doc.line(j);
+        if (quoteDepth > 0) {
+          const nextQuote = stripBlockquotePrefix(nextLine.text);
+          if (nextQuote.quoteDepth < quoteDepth) {
+            break;
+          }
+          if (/^\s*\$\$\s*$/.test(nextQuote.content)) {
+            endLineNo = j;
+            break;
+          }
+          bodyLines.push(nextQuote.content);
+        } else {
+          if (/^\s*\$\$\s*$/.test(nextLine.text)) {
+            endLineNo = j;
+            break;
+          }
+          bodyLines.push(nextLine.text);
         }
-        bodyLines.push(nextText);
       }
 
       if (endLineNo !== -1) {
         const tex = bodyLines.join('\n').trim();
         if (tex.length > 0) {
           blocks.push({
-            from: line.from,
+            from: quoteDepth > 0 ? line.from + prefix.length : line.from,
             to: doc.line(endLineNo).to,
             tex,
             display: true,
+            inBlockquote: quoteDepth > 0,
+            isMultiline: true,
           });
         }
         lineNo = endLineNo + 1;
@@ -765,6 +855,190 @@ function findMathAtPosition(doc, pos, options = {}) {
   }
 
   return null;
+}
+
+function buildTextLineDoc(fullText) {
+  const lineList = [];
+  let offset = 0;
+  let number = 1;
+
+  while (offset <= fullText.length) {
+    const nlIndex = fullText.indexOf('\n', offset);
+    if (nlIndex === -1) {
+      const raw = fullText.slice(offset);
+      const text = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+      lineList.push({ number, from: offset, to: offset + text.length, text });
+      break;
+    }
+    const hasCr = nlIndex > offset && fullText[nlIndex - 1] === '\r';
+    const lineEnd = hasCr ? nlIndex - 1 : nlIndex;
+    lineList.push({
+      number,
+      from: offset,
+      to: lineEnd,
+      text: fullText.slice(offset, lineEnd),
+    });
+    offset = nlIndex + 1;
+    number += 1;
+  }
+
+  return {
+    length: fullText.length,
+    lines: lineList.length,
+    line(n) {
+      return lineList[n - 1];
+    },
+  };
+}
+
+function findProtectedInlineRangesInLine(lineText, lineFrom) {
+  const ranges = [];
+  let i = 0;
+
+  // 1. Protect inline code spans (`...`).
+  while (i < lineText.length) {
+    if (lineText[i] === '`' && !isEscaped(lineText, i)) {
+      let ticks = 1;
+      while (i + ticks < lineText.length && lineText[i + ticks] === '`') ticks += 1;
+      const closeIndex = lineText.indexOf('`'.repeat(ticks), i + ticks);
+      if (closeIndex !== -1) {
+        ranges.push({ from: lineFrom + i, to: lineFrom + closeIndex + ticks });
+        i = closeIndex + ticks;
+        continue;
+      }
+    }
+    i += 1;
+  }
+
+  // 2. Protect inline $$...$$ spans (e.g. inside table cells or paragraphs).
+  i = 0;
+  while (i < lineText.length - 1) {
+    const globalPos = lineFrom + i;
+    if (ranges.some((r) => globalPos >= r.from && globalPos < r.to)) {
+      i += 1;
+      continue;
+    }
+    if (lineText[i] === '$' && lineText[i + 1] === '$' && !isEscaped(lineText, i)) {
+      let j = i + 2;
+      let foundClose = -1;
+      while (j < lineText.length - 1) {
+        if (lineText[j] === '$' && lineText[j + 1] === '$' && !isEscaped(lineText, j)) {
+          foundClose = j;
+          break;
+        }
+        j += 1;
+      }
+      if (foundClose !== -1 && lineText.slice(i + 2, foundClose).trim().length > 0) {
+        ranges.push({ from: lineFrom + i, to: lineFrom + foundClose + 2 });
+        i = foundClose + 2;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+
+  // 3. Protect valid inline $...$ math expressions.
+  for (const m of findInlineMathInLine(lineText, lineFrom, true)) {
+    ranges.push({ from: m.from, to: m.to });
+  }
+
+  return ranges;
+}
+
+function escapeNonMathDollarsInSelection(fullText, selFrom, selTo) {
+  if (typeof fullText !== 'string') return { text: '', count: 0 };
+  const start = Math.max(0, Math.min(selFrom, fullText.length));
+  const end = Math.max(start, Math.min(selTo, fullText.length));
+  const selected = fullText.slice(start, end);
+  if (start >= end || !selected.includes('$')) {
+    return { text: selected, count: 0 };
+  }
+
+  const doc = buildTextLineDoc(fullText);
+  const displayBlocks = findDisplayMathBlocks(doc);
+  const positionsToEscape = [];
+
+  let frontmatterEndLine = 0;
+  if (doc.lines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let j = 2; j <= doc.lines; j += 1) {
+      if (doc.line(j).text.trim() === '---') {
+        frontmatterEndLine = j;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let lineNo = 1; lineNo <= doc.lines; lineNo += 1) {
+    const line = doc.line(lineNo);
+    if (lineNo <= frontmatterEndLine) continue;
+
+    const { content } = stripBlockquotePrefix(line.text);
+    const trimmed = content.trim();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        continue;
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        continue;
+      }
+    }
+
+    if (inFence) continue;
+    if (line.to <= start) continue;
+    if (line.from >= end) break;
+    if (!line.text.includes('$')) continue;
+
+    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from);
+    for (const block of displayBlocks) {
+      if (block.from <= line.to && block.to >= line.from) {
+        protectedRanges.push({ from: block.from, to: block.to });
+      }
+    }
+
+    const scanStart = Math.max(0, start - line.from);
+    const scanEnd = Math.min(line.text.length, end - line.from);
+
+    for (let idx = scanStart; idx < scanEnd; idx += 1) {
+      if (line.text[idx] !== '$') continue;
+      if (isEscaped(line.text, idx)) continue;
+
+      const globalPos = line.from + idx;
+      const isProtected = protectedRanges.some(
+        (r) => globalPos >= r.from && globalPos < r.to,
+      );
+      if (isProtected) continue;
+
+      positionsToEscape.push(globalPos);
+    }
+  }
+
+  if (positionsToEscape.length === 0) {
+    return { text: selected, count: 0 };
+  }
+
+  let result = '';
+  let cursor = start;
+  for (const pos of positionsToEscape) {
+    result += fullText.slice(cursor, pos) + '\\$';
+    cursor = pos + 1;
+  }
+  result += fullText.slice(cursor, end);
+
+  return { text: result, count: positionsToEscape.length };
 }
 
 function parseRawMathString(rawText) {
@@ -938,11 +1212,14 @@ function createMathPreviewField(includeInline, useSmartFilter) {
       );
       if (cursorInside) continue;
 
+      const replaceSpec = {
+        widget: new BlockMathWidget(block.tex, block.from),
+      };
+      if (!block.inBlockquote || block.isMultiline) {
+        replaceSpec.block = true;
+      }
       decorations.push(
-        Decoration.replace({
-          widget: new BlockMathWidget(block.tex, block.from),
-          block: true,
-        }).range(block.from, block.to),
+        Decoration.replace(replaceSpec).range(block.from, block.to),
       );
     }
 
@@ -1647,6 +1924,28 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
       .setHeading();
 
     new Setting(containerEl)
+      .setName(this.plugin.t('readFrontmatterName'))
+      .setDesc(this.plugin.t('readFrontmatterDesc'))
+      .addToggle((toggle) => {
+        toggle
+          .setValue(this.plugin.settings.readFrontmatterProperty)
+          .onChange(async (value) => {
+            const previous = this.plugin.settings.readFrontmatterProperty;
+            this.plugin.settings.readFrontmatterProperty = value;
+            try {
+              await this.plugin.persistData();
+              this.plugin.refreshAllEditors();
+              this.plugin.updateUiIndicators();
+            } catch (error) {
+              this.plugin.settings.readFrontmatterProperty = previous;
+              toggle.setValue(previous);
+              console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+              new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+            }
+          });
+      });
+
+    new Setting(containerEl)
       .setName(this.plugin.t('disabledTagsName'))
       .setDesc(this.plugin.t('disabledTagsDesc'))
       .addText((text) => {
@@ -1791,7 +2090,10 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
       .setDesc(this.plugin.t('overridesDesc'))
       .setHeading();
 
-    const overrideCount = Object.keys(this.plugin.settings.noteOverrides).length;
+    const overrideEntries = Object.entries(this.plugin.settings.noteOverrides).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    const overrideCount = overrideEntries.length;
     new Setting(containerEl)
       .setName(this.plugin.t('clearOverridesName'))
       .setDesc(this.plugin.t('clearOverridesDesc', { count: overrideCount }))
@@ -1804,6 +2106,27 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
             this.display();
           });
       });
+
+    if (overrideCount > 0) {
+      const listEl = containerEl.createDiv({ cls: 'mpc-overrides-list' });
+      for (const [notePath, mode] of overrideEntries) {
+        new Setting(listEl)
+          .setName(notePath)
+          .setDesc(
+            this.plugin.t('folderRuleEntryDesc', {
+              state: this.plugin.getModeLabel(mode),
+            }),
+          )
+          .addButton((button) => {
+            button
+              .setButtonText(this.plugin.t('removeButton'))
+              .onClick(async () => {
+                await this.plugin.resetNoteOverrideByPath(notePath);
+                this.display();
+              });
+          });
+      }
+    }
   }
 }
 
@@ -1814,6 +2137,7 @@ class MathPreviewControlPlugin extends Plugin {
     this.viewActionButtons = new WeakMap();
     this.saveQueue = Promise.resolve();
     this.statusBarEl = null;
+    this.settingTab = null;
     this.popover = new MathPreviewPopover();
     this.popoverOwner = null;
 
@@ -1849,6 +2173,7 @@ class MathPreviewControlPlugin extends Plugin {
       this.popover = null;
     }
     this.popoverOwner = null;
+    this.settingTab = null;
     this.removeAllHeaderButtons();
   }
 
@@ -1949,6 +2274,11 @@ class MathPreviewControlPlugin extends Plugin {
       ? stored.hoverPreviewMode
       : DEFAULT_SETTINGS.hoverPreviewMode;
 
+    const readFrontmatterProperty =
+      typeof stored.readFrontmatterProperty === 'boolean'
+        ? stored.readFrontmatterProperty
+        : DEFAULT_SETTINGS.readFrontmatterProperty;
+
     const disabledTags = Array.isArray(stored.disabledTags)
       ? [...new Set(stored.disabledTags.map(normalizeTag).filter(Boolean))].sort()
       : [];
@@ -1994,6 +2324,7 @@ class MathPreviewControlPlugin extends Plugin {
       guardSingleLineMath,
       smartPatternFilter,
       hoverPreviewMode,
+      readFrontmatterProperty,
       disabledTags,
       tagMode,
       folderRules,
@@ -2021,6 +2352,7 @@ class MathPreviewControlPlugin extends Plugin {
       guardSingleLineMath: this.settings.guardSingleLineMath,
       smartPatternFilter: this.settings.smartPatternFilter,
       hoverPreviewMode: this.settings.hoverPreviewMode,
+      readFrontmatterProperty: this.settings.readFrontmatterProperty,
       disabledTags: [...this.settings.disabledTags].sort(),
       tagMode: this.settings.tagMode,
       folderRules: sortedFolders,
@@ -2035,7 +2367,14 @@ class MathPreviewControlPlugin extends Plugin {
   }
 
   registerSettingsTab() {
-    this.addSettingTab(new MathPreviewControlSettingTab(this.app, this));
+    this.settingTab = new MathPreviewControlSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
+  }
+
+  refreshSettingTabIfVisible() {
+    if (this.settingTab?.containerEl?.isConnected) {
+      this.settingTab.display();
+    }
   }
 
   registerCommands() {
@@ -2047,6 +2386,30 @@ class MathPreviewControlPlugin extends Plugin {
         const available = file instanceof TFile && file.extension.toLowerCase() === 'md';
         if (!available) return false;
         if (!checking) void this.toggleCurrentNote(file);
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'set-math-preview-enabled-for-current-note',
+      name: this.t('commandSetEnabled'),
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const available = file instanceof TFile && file.extension.toLowerCase() === 'md';
+        if (!available) return false;
+        if (!checking) void this.setNoteMode(file, 'enabled');
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'set-math-preview-disabled-for-current-note',
+      name: this.t('commandSetDisabled'),
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const available = file instanceof TFile && file.extension.toLowerCase() === 'md';
+        if (!available) return false;
+        if (!checking) void this.setNoteMode(file, 'disabled');
         return true;
       },
     });
@@ -2091,6 +2454,19 @@ class MathPreviewControlPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'escape-non-math-dollars-in-selection',
+      name: this.t('commandEscapeSelection'),
+      editorCheckCallback: (checking, editor) => {
+        if (!editor || typeof editor.somethingSelected !== 'function' || !editor.somethingSelected()) {
+          return false;
+        }
+        if (checking) return true;
+        this.escapeNonMathDollarsInEditor(editor);
+        return true;
+      },
+    });
+
+    this.addCommand({
       id: 'disable-math-preview-for-all-notes',
       name: this.t('commandDisableAll'),
       callback: () => new BulkApplyConfirmationModal(this.app, this, true).open(),
@@ -2103,56 +2479,73 @@ class MathPreviewControlPlugin extends Plugin {
     });
   }
 
+  escapeNonMathDollarsInEditor(editor) {
+    const fromPos = editor.getCursor('from');
+    const toPos = editor.getCursor('to');
+    const selFrom = editor.posToOffset(fromPos);
+    const selTo = editor.posToOffset(toPos);
+    const fullText = editor.getValue();
+    const { text, count } = escapeNonMathDollarsInSelection(fullText, selFrom, selTo);
+
+    if (count === 0) {
+      new Notice(this.t('noticeNoDollarsToEscape'));
+      return;
+    }
+
+    editor.replaceRange(text, fromPos, toPos);
+    new Notice(this.t('noticeEscapedDollars', { count }));
+  }
+
+  populateNoteMathMenu(targetMenu, file, prefix = '') {
+    const resolved = this.resolveMathState(file);
+    const hasOverride = Object.prototype.hasOwnProperty.call(
+      this.settings.noteOverrides,
+      file.path,
+    );
+
+    const noteOptions = [
+      { mode: 'enabled', key: 'menuNoteEnable' },
+      { mode: 'disabled', key: 'menuNoteDisable' },
+      { mode: 'tables-only', key: 'menuNoteTablesOnly' },
+      { mode: 'inline-only', key: 'menuNoteInlineOnly' },
+    ];
+
+    for (const opt of noteOptions) {
+      targetMenu.addItem((subItem) => {
+        const isActive = resolved.mode === opt.mode;
+        subItem
+          .setTitle(`${prefix}${this.t(opt.key)}`)
+          .setIcon(isActive ? 'check' : this.getModeIcon(opt.mode))
+          .onClick(() => {
+            void this.setNoteMode(file, opt.mode);
+          });
+      });
+    }
+
+    if (hasOverride) {
+      targetMenu.addSeparator();
+      targetMenu.addItem((subItem) => {
+        subItem
+          .setTitle(`${prefix}${this.t('menuResetNote')}`)
+          .setIcon('rotate-ccw')
+          .onClick(() => {
+            void this.resetNoteOverride(file);
+          });
+      });
+    }
+  }
+
   registerContextMenus() {
     this.registerEvent(
       this.app.workspace.on('file-menu', (menu, file) => {
         if (file instanceof TFile && file.extension.toLowerCase() === 'md') {
-          const resolved = this.resolveMathState(file);
-          const hasOverride = Object.prototype.hasOwnProperty.call(
-            this.settings.noteOverrides,
-            file.path,
-          );
-
-          const noteOptions = [
-            { mode: 'enabled', key: 'menuNoteEnable' },
-            { mode: 'disabled', key: 'menuNoteDisable' },
-            { mode: 'tables-only', key: 'menuNoteTablesOnly' },
-            { mode: 'inline-only', key: 'menuNoteInlineOnly' },
-          ];
-
-          const populateNoteMenu = (targetMenu, prefix = '') => {
-            for (const opt of noteOptions) {
-              targetMenu.addItem((subItem) => {
-                const isActive = resolved.mode === opt.mode;
-                subItem
-                  .setTitle(`${prefix}${this.t(opt.key)}`)
-                  .setIcon(isActive ? 'check' : this.getModeIcon(opt.mode))
-                  .onClick(() => {
-                    void this.setNoteMode(file, opt.mode);
-                  });
-              });
-            }
-
-            if (hasOverride) {
-              targetMenu.addSeparator();
-              targetMenu.addItem((subItem) => {
-                subItem
-                  .setTitle(`${prefix}${this.t('menuResetNote')}`)
-                  .setIcon('rotate-ccw')
-                  .onClick(() => {
-                    void this.resetNoteOverride(file);
-                  });
-              });
-            }
-          };
-
           menu.addItem((rootItem) => {
             rootItem.setTitle(this.t('menuRootTitle')).setIcon('sigma');
             if (typeof rootItem.setSubmenu === 'function') {
               const submenu = rootItem.setSubmenu();
-              populateNoteMenu(submenu);
+              this.populateNoteMathMenu(submenu, file);
             } else {
-              populateNoteMenu(menu, `${this.t('menuRootTitle')}: `);
+              this.populateNoteMathMenu(menu, file, `${this.t('menuRootTitle')}: `);
             }
           });
           return;
@@ -2222,6 +2615,15 @@ class MathPreviewControlPlugin extends Plugin {
       }
     });
 
+    this.registerDomEvent(this.statusBarEl, 'contextmenu', (event) => {
+      const file = this.app.workspace.getActiveFile();
+      if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') return;
+      event.preventDefault();
+      const menu = new Menu();
+      this.populateNoteMathMenu(menu, file);
+      menu.showAtMouseEvent(event);
+    });
+
     this.registerDomEvent(this.statusBarEl, 'keydown', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
@@ -2253,6 +2655,8 @@ class MathPreviewControlPlugin extends Plugin {
     let reason = this.t('reasonDefault');
     if (resolved.source === 'note') {
       reason = this.t('reasonNote');
+    } else if (resolved.source === 'frontmatter') {
+      reason = this.t('reasonFrontmatter', { detail: resolved.detail });
     } else if (resolved.source === 'folder') {
       reason = this.t('reasonFolder', { detail: resolved.detail });
     } else if (resolved.source === 'tag') {
@@ -2409,6 +2813,7 @@ class MathPreviewControlPlugin extends Plugin {
           void this.persistData().catch((error) => {
             console.error(`[Math Preview Control] ${this.t('consoleRename')}`, error);
           });
+          this.refreshSettingTabIfVisible();
         }
         this.refreshAllEditors();
         this.updateUiIndicators();
@@ -2441,6 +2846,7 @@ class MathPreviewControlPlugin extends Plugin {
           });
           this.refreshAllEditors();
           this.updateUiIndicators();
+          this.refreshSettingTabIfVisible();
         }
       }),
     );
@@ -2448,7 +2854,7 @@ class MathPreviewControlPlugin extends Plugin {
     this.registerEvent(
       this.app.metadataCache.on('changed', (file) => {
         if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') return;
-        if (this.settings.disabledTags.length === 0) return;
+        if (this.settings.disabledTags.length === 0 && !this.settings.readFrontmatterProperty) return;
         this.refreshEditorsForFile(file);
         this.updateUiIndicators();
       }),
@@ -2487,6 +2893,7 @@ class MathPreviewControlPlugin extends Plugin {
       await this.persistData();
       this.refreshAllEditors();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
     }
   }
 
@@ -2571,6 +2978,23 @@ class MathPreviewControlPlugin extends Plugin {
     return null;
   }
 
+  getFrontmatterMathMode(file) {
+    if (!this.settings.readFrontmatterProperty) return null;
+    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    if (!frontmatter || typeof frontmatter !== 'object') return null;
+
+    let rawValue = frontmatter['math-preview'];
+    if (rawValue === undefined) {
+      for (const [key, val] of Object.entries(frontmatter)) {
+        if (key.toLowerCase() === 'math-preview') {
+          rawValue = val;
+          break;
+        }
+      }
+    }
+    return parseFrontmatterMathMode(rawValue);
+  }
+
   resolveMathState(file) {
     if (!(file instanceof TFile)) {
       return { mode: 'enabled', disabled: false, source: 'default', detail: null };
@@ -2583,6 +3007,16 @@ class MathPreviewControlPlugin extends Plugin {
         disabled: noteRule !== 'enabled',
         source: 'note',
         detail: file.path,
+      };
+    }
+
+    const frontmatterMode = this.getFrontmatterMathMode(file);
+    if (isValidMode(frontmatterMode)) {
+      return {
+        mode: frontmatterMode,
+        disabled: frontmatterMode !== 'enabled',
+        source: 'frontmatter',
+        detail: 'math-preview',
       };
     }
 
@@ -3384,6 +3818,7 @@ class MathPreviewControlPlugin extends Plugin {
       await this.persistData();
       this.refreshEditorsForFile(file);
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       new Notice(
         this.t('noticeModeChanged', {
           name: file.basename,
@@ -3395,27 +3830,42 @@ class MathPreviewControlPlugin extends Plugin {
       else delete this.settings.noteOverrides[file.path];
       this.refreshEditorsForFile(file);
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       console.error(`[Math Preview Control] ${this.t('consoleToggle')}`, error);
       new Notice(`Math Preview Control: ${this.t('noticeToggleError', { name: file.basename })}`);
     }
   }
 
   async resetNoteOverride(file) {
-    if (!Object.prototype.hasOwnProperty.call(this.settings.noteOverrides, file.path)) return;
-    const previous = this.settings.noteOverrides[file.path];
-    delete this.settings.noteOverrides[file.path];
+    await this.resetNoteOverrideByPath(file.path, file.basename);
+  }
+
+  async resetNoteOverrideByPath(notePath, displayName = null) {
+    if (!Object.prototype.hasOwnProperty.call(this.settings.noteOverrides, notePath)) return;
+    const previous = this.settings.noteOverrides[notePath];
+    const label = displayName || notePath.split('/').pop()?.replace(/\.md$/i, '') || notePath;
+    delete this.settings.noteOverrides[notePath];
+
+    const refreshTarget = () => {
+      for (const controller of this.controllers) {
+        const currentFile = getEditorFile(controller.view.state);
+        if (currentFile?.path === notePath) controller.scheduleRefresh();
+      }
+    };
 
     try {
       await this.persistData();
-      this.refreshEditorsForFile(file);
+      refreshTarget();
       this.updateUiIndicators();
-      new Notice(this.t('noticeResetNote', { name: file.basename }));
+      this.refreshSettingTabIfVisible();
+      new Notice(this.t('noticeResetNote', { name: label }));
     } catch (error) {
-      this.settings.noteOverrides[file.path] = previous;
-      this.refreshEditorsForFile(file);
+      this.settings.noteOverrides[notePath] = previous;
+      refreshTarget();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       console.error(`[Math Preview Control] ${this.t('consoleToggle')}`, error);
-      new Notice(`Math Preview Control: ${this.t('noticeToggleError', { name: file.basename })}`);
+      new Notice(`Math Preview Control: ${this.t('noticeToggleError', { name: label })}`);
     }
   }
 
@@ -3455,6 +3905,7 @@ class MathPreviewControlPlugin extends Plugin {
       await this.persistData();
       this.refreshAllEditors();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
 
       if (ruleValue === null) {
         new Notice(
@@ -3480,6 +3931,7 @@ class MathPreviewControlPlugin extends Plugin {
       this.settings.noteOverrides = previousOverrides;
       this.refreshAllEditors();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       console.error(`[Math Preview Control] ${this.t('consoleSettings')}`, error);
       new Notice(`Math Preview Control: ${this.t('noticeSaveError')}`);
     }
@@ -3495,11 +3947,13 @@ class MathPreviewControlPlugin extends Plugin {
       await this.persistData();
       this.refreshAllEditors();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       new Notice(this.t('noticeOverridesCleared', { count }));
     } catch (error) {
       this.settings.noteOverrides = previous;
       this.refreshAllEditors();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       console.error(`[Math Preview Control] ${this.t('consoleSettings')}`, error);
       new Notice(`Math Preview Control: ${this.t('noticeSaveError')}`);
     }
@@ -3520,11 +3974,13 @@ class MathPreviewControlPlugin extends Plugin {
       this.settings.noteOverrides = previousOverrides;
       this.refreshAllEditors();
       this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
       throw error;
     }
 
     this.refreshAllEditors();
     this.updateUiIndicators();
+    this.refreshSettingTabIfVisible();
     const action = this.t(disablePreview ? 'actionDisabled' : 'actionEnabled');
     new Notice(this.t('noticeBulkDone', { action, count: clearedCount }));
   }
@@ -3539,8 +3995,11 @@ module.exports._internals = {
   extractMathSpanDetailsFromCell,
   findInlineMathInLine,
   findDisplayMathBlocks,
+  stripBlockquotePrefix,
   findMathAtPosition,
+  escapeNonMathDollarsInSelection,
   parseRawMathString,
+  parseFrontmatterMathMode,
   isFormatSpecifierDollar,
   isShellVariableDollar,
   isCurrencyAmountStart,

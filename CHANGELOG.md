@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 - 2026-12-02
+
+- Add optional **read-only Frontmatter property (`math-preview`)** support (disabled by default in settings): reads `on`/`enabled`/`true`, `off`/`disabled`/`false`, `tables-only`, or `inline-only` directly from note frontmatter without ever writing to your notes.
+- Add manual **Escape Non-Math `$` in Selection** command: safely escapes only unescaped non-math `$` characters in the current selection (`\$`), skipping already-escaped `\$` (including at selection boundaries), frontmatter, fenced/inline code, and valid `$...$` / `$$...$$` math expressions in a single undoable edit.
+- Add **status bar right-click menu** to pick any of the four Live Preview math modes (or reset a per-note override) directly without opening the File Explorer.
+- Add explicit **Set Current Note to On** and **Set Current Note to Off** commands in the Command Palette.
+- Show individual saved **per-note overrides** with per-item **Remove** buttons in plugin settings.
+- Support `$$...$$` display math blocks inside **Obsidian Callouts and blockquotes** (`> $$...$$` and multiline `> $$ ... > $$`) when Smart Math Guard or Inline-only mode is active.
+- Expand **Smart Pattern Filter** to cover PowerShell (`$env:PATH`), PHP (`$this->prop`), lowercase shell path variables (`$home/bin`), leading-underscore variables (`$_var`), regex capture groups (`$1`, `$2`), and currency ranges (`$5 ~ $10`, `$10 - $20`, `$19.99`).
+- Add zero-dependency unit tests (`scripts/test-internals.mjs`) wired into `npm run check`.
+
 ## 1.2.1 - 2026-12-02
 
 - Lower `minAppVersion` from `1.15.1` to `1.6.2` after verifying full compatibility on Obsidian 1.6.2.

@@ -1,6 +1,6 @@
 # Math Preview Control
 
-[한국어 안내는 README.ko.md에서 볼 수 있습니다.](./README.ko.md)
+한국어 안내는 [여기](./README.ko.md)에서 볼 수 있습니다.
 
 Disable or control dollar-delimited LaTeX (MathJax) previews (`$...$` and `$$...$$`) in **Live Preview** by note, folder, tag, or vault default without modifying your Markdown files or frontmatter.
 
@@ -8,28 +8,57 @@ Disable or control dollar-delimited LaTeX (MathJax) previews (`$...$` and `$$...
 
 In Obsidian's default Live Preview, unescaped `$` characters—such as localization format specifiers (`%1$@`, `%2$u`), shell variables (`$HOME`), or prices (`$19`)—can trigger unintended math parsing that **merges adjacent lines/list items, breaks Markdown tables mid-row, or hides subsequent table rows**.
 
-With Math Preview Control, you can turn off Live Preview math for affected notes, folders, or tags in one click—keeping tables intact, row heights stable, and raw LaTeX readable without manually escaping every `\$` in your notes.
+With Math Preview Control, you can keep non-math `$` patterns from breaking your layout automatically with **Smart Math Guard**, or turn off Live Preview math for affected notes, folders, or tags in one click—keeping tables intact, row heights stable, and raw LaTeX readable without manually escaping every `\$` in your notes.
+
+| Before (Default Obsidian) | After (Math Preview Control) |
+| --- | --- |
+| ![Before: unescaped dollar signs merge list items and break a Live Preview table](./docs/assets/before-default-obsidian.png) | ![After: list items and table rows stay intact while valid LaTeX continues to render](./docs/assets/after-math-preview-control.png) |
+
+<details>
+<summary><strong>Watch demo GIFs</strong> (Mode switching · Smart Math Guard · Hover preview popover)</summary>
+
+### Switch between 4 Live Preview modes
+
+Toggle between **On**, **Off**, **Tables only**, and **Inline only** from the status bar, header action button, or note menu without modifying note content.
+
+![Switching between On, Off, Tables only, and Inline only modes in Live Preview](./docs/assets/demo-modes.gif)
+
+### Smart Math Guard
+
+Prevent single-`$` multiline bleed and automatically skip non-math patterns (`%1$@`, `$19/mo`, `$HOME`) while valid LaTeX keeps rendering.
+
+![Smart Math Guard preventing multiline bleed and non-math false positives](./docs/assets/demo-smart-guard.gif)
+
+### Hover & cursor temporary preview popover
+
+Even when Math Preview is turned off, hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover.
+
+![Temporary rendered math popover on hover and cursor inside raw LaTeX](./docs/assets/demo-hover-popover.gif)
+
+</details>
 
 ## Features
 
-- **Four Live Preview math modes**: Choose between **On** (default rendering), **Off** (disable all), **Tables only** (disable math only inside Live Preview Markdown tables), and **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks rendered).
-- **Smart Math Guard**: Even when Math Preview is **On**, prevents single-`$` multiline bleed (so unclosed `$` never merges list items or breaks tables) and automatically skips common non-math `$` patterns such as currency (`$19/mo`, `$10 ~ $20`), format specifiers (`%1$@`, `%2$u`), and shell variables (`$HOME`, `${VAR}`). Both guards can be toggled independently in settings.
+- **Four Live Preview math modes**: Choose between **On** (default rendering), **Off** (disable all), **Tables only** (disable math only inside Live Preview Markdown tables), and **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks—including inside Callouts and blockquotes—rendered).
+- **Smart Math Guard**: Even when Math Preview is **On**, prevents single-`$` multiline bleed (so unclosed `$` never merges list items or breaks tables) and automatically skips common non-math `$` patterns such as currency (`$19/mo`, `$19.99`, `$5 ~ $10`), format specifiers (`%1$@`, `%2$u`), shell/script variables (`$HOME`, `${VAR}`, `$env:PATH`, `$this->prop`), and regex capture groups (`$1`, `$2`). Both guards can be toggled independently in settings.
 - **Hover / Cursor temporary math popover**: While Math Preview is disabled (`Off`, `Tables only`, or `Inline only`), hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover.
-- **Per-note quick toggle**: Toggle between **On** and your preferred off mode from the Command Palette, the bottom status bar indicator, the mobile editor header action button, or select any of the four modes from the **Math Preview** File Explorer right-click submenu.
-- **Mobile header button**: Displays a quick-toggle icon in the note header action bar on mobile by default (configurable to `Mobile only`, `Always`, or `Hidden`).
+- **Safe escape helper command (manual)**: Run **Escape Non-Math $ in Selection** from the Command Palette to escape only unescaped non-math `$` characters to `\$` in your current selection—skipping existing `\$`, frontmatter, code blocks/spans, and valid LaTeX expressions in one undoable edit.
+- **Per-note quick toggle & status bar menu**: Click the bottom status bar indicator (or mobile editor header button) to toggle between **On** and your preferred off mode, or **right-click the status bar** (or a note in the File Explorer) to pick any of the four modes directly.
+- **Optional read-only Frontmatter property**: Disabled by default. When enabled in settings, reads a user-authored `math-preview` property (`on`, `off`, `tables-only`, or `inline-only`) without ever writing to frontmatter.
 - **Folder & tag rules**: Assign any mode to specific folders—via the File Explorer right-click submenu or plugin settings—and configure a tag rule mode for notes matching specified tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
-- **Vault default & bulk actions**: Set a vault-wide default mode (which also applies to newly created notes) and reset per-note overrides in one step.
+- **Vault default, per-note list & bulk actions**: Set a vault-wide default mode (which also applies to newly created notes), inspect or remove individual per-note overrides in settings, or reset all overrides in one step.
 - **Automatic language detection**: Follows Obsidian's interface language by default (`Auto`), with manual options for English and Korean.
-- **Zero note modification**: Stores all rules and overrides in `.obsidian/plugins/math-preview-control/data.json`; never edits note content or frontmatter.
+- **Zero automatic note modification**: Stores all rules and overrides in `.obsidian/plugins/math-preview-control/data.json`; never automatically edits note content or frontmatter.
 
 ## Rule priority
 
 When multiple rules match a note, they are applied in this order:
 
 1. **Per-note override** (highest priority)
-2. **Deepest matching folder rule** (for example, `Dev/Math` overrides `Dev`)
-3. **Matching tag rule** (frontmatter `tags` or inline `#tags`, including nested subtags)
-4. **Vault default**
+2. **Frontmatter `math-preview` property** (optional, read-only, off by default)
+3. **Deepest matching folder rule** (for example, `Dev/Math` overrides `Dev`)
+4. **Matching tag rule** (frontmatter `tags` or inline `#tags`, including nested subtags)
+5. **Vault default**
 
 ## Scope
 
@@ -54,10 +83,12 @@ Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false`
 
 ## Usage
 
-- **Current note**: Click the status bar indicator (`Math: On` / `Math: Off`), right-click the note in the File Explorer (**Math Preview** submenu), or run **Toggle Math Preview for Current Note** from the Command Palette.
+- **Current note**: Click the status bar indicator (`Math: On` / `Math: Off`) to quick-toggle, **right-click** the status bar or File Explorer note (**Math Preview** submenu) to pick any mode, or use the Command Palette.
+- **Safe escape (manual)**: Select text containing unescaped non-math `$` characters and run **Escape Non-Math $ in Selection** from the Command Palette.
+- **Frontmatter (optional)**: Enable **Read frontmatter property (`math-preview`)** in settings, then add `math-preview: off` (or `on`, `tables-only`, `inline-only`) to a note's frontmatter.
 - **Folder rule**: Right-click any folder in the File Explorer (**Math Preview** submenu) to disable, enable, or clear a folder rule, or manage rules in plugin settings.
 - **Tag rule**: Enter comma-separated tags (for example `no-math, i18n`) in plugin settings.
-- **Vault default & bulk actions**: Toggle **Disable Math Preview by default** or use the bulk action buttons in plugin settings.
+- **Vault default & bulk actions**: Set **Default Live Preview math mode** or use the bulk action buttons in plugin settings.
 
 ## Data storage
 

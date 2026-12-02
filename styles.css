@@ -90,3 +90,17 @@
   font-size: var(--font-ui-small);
   margin: 0 0 12px;
 }
+
+.mpc-overrides-list {
+  flex-shrink: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  padding: 0 12px;
+  margin-top: 8px;
+}
+
+.mpc-overrides-list .setting-item:first-child {
+  border-top: none;
+}
