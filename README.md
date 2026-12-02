@@ -12,10 +12,11 @@ With Math Preview Control, you can turn off Live Preview math for affected notes
 
 ## Features
 
-- **Per-note toggle**: Toggle Math Preview for the current note from the Command Palette, the bottom status bar indicator, or the **Math Preview** File Explorer right-click submenu.
-- **Folder & tag rules**: Automatically disable or enable Math Preview for specific folders—via the File Explorer right-click submenu or plugin settings—and for notes matching configured tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
-- **Vault default & bulk actions**: Set a vault-wide default (which also applies to newly created notes) and reset per-note overrides in one step.
-- **Live Preview table support**: Keeps inline and block dollar-delimited math as raw LaTeX text in both regular paragraphs and Live Preview Markdown tables.
+- **Four Live Preview math modes**: Choose between **On** (default rendering), **Off** (disable all), **Tables only** (disable math only inside Live Preview Markdown tables), and **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks rendered).
+- **Per-note quick toggle**: Toggle between **On** and your preferred off mode from the Command Palette, the bottom status bar indicator, the mobile editor header action button, or select any of the four modes from the **Math Preview** File Explorer right-click submenu.
+- **Mobile header button**: Displays a quick-toggle icon in the note header action bar on mobile by default (configurable to `Mobile only`, `Always`, or `Hidden`).
+- **Folder & tag rules**: Assign any mode to specific folders—via the File Explorer right-click submenu or plugin settings—and configure a tag rule mode for notes matching specified tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
+- **Vault default & bulk actions**: Set a vault-wide default mode (which also applies to newly created notes) and reset per-note overrides in one step.
 - **Automatic language detection**: Follows Obsidian's interface language by default (`Auto`), with manual options for English and Korean.
 - **Zero note modification**: Stores all rules and overrides in `.obsidian/plugins/math-preview-control/data.json`; never edits note content or frontmatter.
 

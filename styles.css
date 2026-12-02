@@ -1,4 +1,4 @@
-/* Math Preview Control - Live Preview table raw math & status bar styles */
+/* Math Preview Control - Live Preview table raw math, block math & UI styles */
 
 .markdown-source-view.is-live-preview .cm-table-widget .math.mpc-raw-math-active > :not(.mpc-raw-math-source) {
   display: none;
@@ -18,6 +18,22 @@
   user-select: text;
 }
 
+.mpc-block-math {
+  cursor: pointer;
+  margin: 0.5em 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+
+.mpc-block-math-fallback {
+  font-family: var(--font-monospace);
+  font-size: var(--font-smaller);
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  text-align: left;
+}
+
 .status-bar-item.mpc-status-bar-item {
   cursor: pointer;
   padding: 0 6px;
@@ -33,6 +49,10 @@
 .status-bar-item.mpc-status-bar-item.is-math-disabled {
   color: var(--text-accent);
   font-weight: 500;
+}
+
+.view-action.mpc-header-action.is-math-disabled {
+  color: var(--text-accent);
 }
 
 .mpc-empty-note {

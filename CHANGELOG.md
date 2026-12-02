@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 - 2026-12-01
+
+- Add granular Live Preview math modes across notes, folders, tags, and vault default:
+  - **On (default rendering)**
+  - **Off (disable all)**
+  - **Tables only** (disable math rendering only inside Live Preview Markdown tables)
+  - **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks rendered)
+- Add configurable **Quick-toggle mode** so one-click toggles switch between **On** and your preferred off mode.
+- Add an editor header action toggle button (`Mobile only` by default, with `Always` and `Hidden` options) for one-tap toggling on mobile.
+- Update the File Explorer **Math Preview** submenu and Command Palette commands to support all four modes.
+
 ## 1.0.2 - 2026-12-01
 
 - Remove the custom element type selector (`mjx-container`) from `styles.css` to resolve the CSS lint warning.
