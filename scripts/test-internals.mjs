@@ -221,4 +221,61 @@ test('escapeNonMathDollarsInSelection protects frontmatter, code, and display/in
   );
 });
 
+// 5. v1.4.0 Prefixed currency & custom non-math $ prefixes
+test('parseCustomIgnorePatterns normalizes prefixes and rejects bare $ delimiters', () => {
+  assert.deepEqual(
+    _internals.parseCustomIgnorePatterns('emit, $props, $, $$, $., $emit,  state '),
+    ['$.', '$emit', '$props', '$state'],
+  );
+  assert.deepEqual(_internals.parseCustomIgnorePatterns([]), []);
+});
+
+test('findInlineMathInLine and table cells skip prefixed currencies while preserving math', () => {
+  const bodyCases = [
+    ['환율 표기: US$와 HK$를 함께 사용', []],
+    ['가격 비교: US$100 기준과 CA$ 환율', []],
+    ['Singapore S$30 and Brazil R$50 plus $x + S$', ['x + S']],
+    ['Valid math $A + B$ and $S$ still render.', ['A + B', 'S']],
+  ];
+  for (const [line, expectedTex] of bodyCases) {
+    const matches = _internals.findInlineMathInLine(line, 0, true).map((m) => m.tex);
+    assert.deepEqual(matches, expectedTex, `Failed prefixed currency line: ${line}`);
+  }
+
+  const cellDetails = _internals.extractMathSpanDetailsFromCell('US$100/HK$500 and $x^2$');
+  assert.equal(cellDetails.length, 2);
+  assert.equal(cellDetails[0].isFalsePositive, true);
+  assert.equal(cellDetails[1].isFalsePositive, false);
+});
+
+test('custom non-math $ prefixes work across inline math, tables, and safe escape', () => {
+  const custom = _internals.parseCustomIgnorePatterns('$emit, $props, $state, $derived, $.');
+
+  assert.deepEqual(
+    _internals.findInlineMathInLine('Vue의 $emit/$props 전달 방식과 $x^2$', 0, true, custom).map((m) => m.tex),
+    ['x^2'],
+  );
+  assert.deepEqual(
+    _internals.findInlineMathInLine('Svelte 5의 $state·$derived 비교', 0, true, custom).map((m) => m.tex),
+    [],
+  );
+  assert.deepEqual(
+    _internals.findInlineMathInLine('jQuery 메서드: $.ajax/$.get/$.post', 0, true, custom).map((m) => m.tex),
+    [],
+  );
+
+  const tableDetails = _internals.extractMathSpanDetailsFromCell('$emit/$props', custom);
+  assert.equal(tableDetails.length, 1);
+  assert.equal(tableDetails[0].isFalsePositive, true);
+
+  const escaped = _internals.escapeNonMathDollarsInSelection(
+    'Use $emit/$props and $.ajax/$.get with $E=mc^2$',
+    0,
+    47,
+    custom,
+  );
+  assert.equal(escaped.count, 4);
+  assert.equal(escaped.text, 'Use \\$emit/\\$props and \\$.ajax/\\$.get with $E=mc^2$');
+});
+
 console.log(`All ${passed} unit tests passed.`);

@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS = {
   headerButtonVisibility: 'mobile',
   guardSingleLineMath: true,
   smartPatternFilter: true,
+  customIgnorePatterns: [],
   hoverPreviewMode: 'hover-and-cursor',
   readFrontmatterProperty: false,
   disabledTags: [],
@@ -44,6 +45,9 @@ const DEFAULT_SETTINGS = {
 
 const STRINGS = {
   en: {
+    tabGeneral: 'General',
+    tabSmart: 'Smart Guard',
+    tabRules: 'Rules & Overrides',
     languageName: 'Plugin language',
     languageDesc: 'Choose the language used in this plugin. Command Palette labels update after reloading the plugin.',
     langAuto: 'Auto (follow Obsidian)',
@@ -65,7 +69,12 @@ const STRINGS = {
     guardSingleLineName: 'Prevent single-$ multiline bleed',
     guardSingleLineDesc: 'Require inline $...$ expressions to close on the same line so unclosed dollars (such as %1$@) never merge adjacent list items or break Markdown tables.',
     smartPatternName: 'Ignore non-math $ patterns',
-    smartPatternDesc: 'Automatically skip common non-math patterns such as currency ($19/mo, $10 ~ $20), format specifiers (%1$@, %2$u), shell/script variables ($HOME, ${VAR}, $env:PATH), and regex capture groups ($1, $2).',
+    smartPatternDesc: 'Automatically skip common non-math patterns such as currency ($19/mo, $10 ~ $20, US$100, HK$50, S$20), format specifiers (%1$@, %2$u), shell/script variables ($HOME, ${VAR}, $env:PATH), and regex capture groups ($1, $2).',
+    customIgnorePatternsName: 'Custom non-math $ prefixes',
+    customIgnorePatternsDesc: 'Add $ tokens or prefixes (e.g. $emit, $props, $state, $.) to skip in Smart Math Guard and table cells. Applied when “Ignore non-math $ patterns” is enabled.',
+    customIgnorePatternsPlaceholder: 'e.g. $emit, $props, $.',
+    customIgnorePatternsEmpty: 'No custom prefixes configured.',
+    customIgnorePatternRequired: 'Enter a valid $ prefix first (e.g. $emit or $.).',
     hoverPreviewName: 'Temporary math preview popover',
     hoverPreviewDesc: 'Show a floating rendered preview when hovering over or placing the cursor inside a valid LaTeX expression while Math Preview is disabled.',
     popoverHoverAndCursor: 'Hover & cursor (default)',
@@ -85,8 +94,10 @@ const STRINGS = {
     readFrontmatterName: 'Read frontmatter property (math-preview)',
     readFrontmatterDesc: 'Optional read-only rule. When enabled, notes with a math-preview property (on, off, tables-only, or inline-only) use that mode unless overridden per note. The plugin never writes to frontmatter.',
     disabledTagsName: 'Apply mode for tags',
-    disabledTagsDesc: 'Comma-separated tags (with or without #). Notes with any matching tag (including nested subtags) automatically use the tag mode below.',
-    disabledTagsPlaceholder: 'e.g. no-math, i18n, code-docs',
+    disabledTagsDesc: 'Add tags (with or without #; comma-separated input supported). Notes with any matching tag or nested subtag use the tag mode below.',
+    disabledTagsPlaceholder: 'e.g. no-math, i18n',
+    disabledTagsEmpty: 'No tags configured.',
+    tagRequired: 'Enter a valid tag first.',
     tagModeName: 'Tag rule mode',
     tagModeDesc: 'Live Preview math mode applied to notes matching the tags above.',
     addFolderRuleName: 'Add folder rule',
@@ -94,6 +105,7 @@ const STRINGS = {
     addFolderRulePlaceholder: 'e.g. Dev/Localization',
     addButton: 'Add',
     removeButton: 'Remove',
+    removeChipLabel: 'Remove {item}',
     folderRuleEntryDesc: 'Live Preview math: {state}',
     folderRuleEmpty: 'No folder rules configured. Right-click any folder in the File Explorer to add one quickly.',
     folderPathRequired: 'Enter a valid folder path first.',
@@ -110,6 +122,7 @@ const STRINGS = {
     clearOverridesName: 'Clear all per-note overrides',
     clearOverridesDesc: '{count} note override(s) currently saved.',
     clearOverridesButton: 'Clear overrides',
+    overridesEmpty: 'No per-note overrides saved.',
     modalDisableTitle: 'Disable Math Preview across the vault?',
     modalEnableTitle: 'Enable Math Preview across the vault?',
     modalDescription: 'This sets the vault default to {action} Math Preview in Live Preview and clears {count} per-note override(s).',
@@ -134,6 +147,7 @@ const STRINGS = {
     commandDisableAll: 'Disable Math Preview for All Notes in Vault',
     commandEnableAll: 'Enable Math Preview for All Notes in Vault',
     menuRootTitle: 'Math Preview',
+    menuActiveSource: 'Active: {reason}',
     menuNoteEnable: 'On (default rendering)',
     menuNoteDisable: 'Off (disable all)',
     menuNoteTablesOnly: 'Tables only (disable in tables)',
@@ -178,6 +192,9 @@ const STRINGS = {
     consoleRemoveStale: 'Could not remove stale path preferences.',
   },
   ko: {
+    tabGeneral: '일반',
+    tabSmart: '스마트 보호',
+    tabRules: '규칙 및 예외',
     languageName: '플러그인 언어',
     languageDesc: '플러그인에서 사용할 언어를 선택합니다. 명령어 팔레트 이름은 플러그인을 다시 활성화한 뒤 반영됩니다.',
     langAuto: '자동 (Obsidian 언어 따라가기)',
@@ -199,7 +216,12 @@ const STRINGS = {
     guardSingleLineName: '단일 $ 줄바꿈 침범 방지',
     guardSingleLineDesc: '인라인 $...$ 수식이 같은 줄에서 닫힐 때만 렌더링해, %1$@ 등 닫히지 않은 $가 다음 목록·문단·표를 삼키는 현상을 차단합니다.',
     smartPatternName: '비수식 $ 패턴 자동 예외',
-    smartPatternDesc: '통화($19/mo, $10 ~ $20), 포맷 지정자(%1$@, %2$u), 셸·스크립트 변수($HOME, ${VAR}, $env:PATH), 정규식 캡처 그룹($1, $2) 같은 비수식 패턴을 자동으로 건너뜁니다.',
+    smartPatternDesc: '통화($19/mo, $10 ~ $20, US$100, HK$50, S$20), 포맷 지정자(%1$@, %2$u), 셸·스크립트 변수($HOME, ${VAR}, $env:PATH), 정규식 캡처 그룹($1, $2) 같은 비수식 패턴을 자동으로 건너뜁니다.',
+    customIgnorePatternsName: '사용자 정의 비수식 $ 접두어',
+    customIgnorePatternsDesc: '스마트 수식 보호 및 표 셀에서 건너뛸 $ 키워드나 접두어를 추가합니다(예: $emit, $props, $state, $.). “비수식 $ 패턴 자동 예외”가 켜져 있을 때 적용됩니다.',
+    customIgnorePatternsPlaceholder: '예: $emit, $props, $.',
+    customIgnorePatternsEmpty: '등록된 사용자 정의 접두어가 없습니다.',
+    customIgnorePatternRequired: '유효한 $ 접두어를 먼저 입력하세요(예: $emit 또는 $.).',
     hoverPreviewName: '호버/커서 임시 미리보기 팝오버',
     hoverPreviewDesc: '수식 미리보기가 꺼진 영역에서 실제 LaTeX 식에 마우스를 올리거나 커서를 두면 작은 팝오버로 렌더링 결과를 보여 줍니다.',
     popoverHoverAndCursor: '호버 및 커서 위치 (기본값)',
@@ -219,8 +241,10 @@ const STRINGS = {
     readFrontmatterName: 'Frontmatter 속성 읽기 (math-preview)',
     readFrontmatterDesc: '선택적 읽기 전용 규칙입니다. 켜면 노트의 math-preview 속성(on, off, tables-only, inline-only)을 읽어 적용하며, 노트 개별 설정이 있으면 그 설정이 우선합니다. 플러그인은 frontmatter를 자동으로 수정하지 않습니다.',
     disabledTagsName: '규칙을 적용할 태그',
-    disabledTagsDesc: '쉼표로 구분해 입력하세요(# 생략 가능). 해당 태그나 하위 태그가 포함된 노트에 아래 태그 규칙 모드가 자동 적용됩니다.',
-    disabledTagsPlaceholder: '예: no-math, i18n, code-docs',
+    disabledTagsDesc: '태그를 추가하세요(# 생략 가능, 쉼표로 여러 개 동시 입력 가능). 해당 태그나 하위 태그가 포함된 노트에 아래 모드가 자동 적용됩니다.',
+    disabledTagsPlaceholder: '예: no-math, i18n',
+    disabledTagsEmpty: '등록된 태그가 없습니다.',
+    tagRequired: '유효한 태그를 먼저 입력하세요.',
     tagModeName: '태그 규칙 적용 모드',
     tagModeDesc: '위 태그가 포함된 노트에 적용할 실시간 미리보기 수식 모드입니다.',
     addFolderRuleName: '폴더 규칙 추가',
@@ -228,6 +252,7 @@ const STRINGS = {
     addFolderRulePlaceholder: '예: Dev/Localization',
     addButton: '추가',
     removeButton: '삭제',
+    removeChipLabel: '{item} 삭제',
     folderRuleEntryDesc: '실시간 미리보기 수식: {state}',
     folderRuleEmpty: '설정된 폴더 규칙이 없습니다. 파일 탐색기에서 폴더를 우클릭하면 빠르게 추가할 수 있습니다.',
     folderPathRequired: '유효한 폴더 경로를 먼저 입력하세요.',
@@ -244,6 +269,7 @@ const STRINGS = {
     clearOverridesName: '노트별 예외 설정 모두 초기화',
     clearOverridesDesc: '현재 노트별 예외 설정 {count}개가 저장되어 있습니다.',
     clearOverridesButton: '예외 초기화',
+    overridesEmpty: '저장된 노트별 예외 설정이 없습니다.',
     modalDisableTitle: '보관함 전체에서 수식 미리보기를 끌까요?',
     modalEnableTitle: '보관함 전체에서 수식 미리보기를 켤까요?',
     modalDescription: '실시간 미리보기 수식 기본값을 {action} 설정하고, 기존 노트별 예외 설정 {count}개를 초기화합니다.',
@@ -268,6 +294,7 @@ const STRINGS = {
     commandDisableAll: '보관함의 모든 노트에서 수식 미리보기 끄기',
     commandEnableAll: '보관함의 모든 노트에서 수식 미리보기 켜기',
     menuRootTitle: '수식 미리보기',
+    menuActiveSource: '적용 중: {reason}',
     menuNoteEnable: '켜기 (기본 렌더링)',
     menuNoteDisable: '전체 끄기',
     menuNoteTablesOnly: '표 내부만 끄기',
@@ -359,6 +386,25 @@ function parseTagList(input) {
   for (const part of input.split(/[\s,]+/)) {
     const tag = normalizeTag(part);
     if (tag) seen.add(tag);
+  }
+  return [...seen].sort();
+}
+
+function parseCustomIgnorePatterns(input) {
+  const rawItems = Array.isArray(input)
+    ? input
+    : typeof input === 'string'
+      ? input.split(/[\s,]+/)
+      : [];
+  const seen = new Set();
+  for (const item of rawItems) {
+    if (typeof item !== 'string') continue;
+    let token = item.trim();
+    if (!token) continue;
+    if (!token.startsWith('$')) token = `$${token}`;
+    // Disallow bare '$' or '$$' so users cannot accidentally disable all math delimiters.
+    if (token.length < 2 || /^\$+$/.test(token)) continue;
+    seen.add(token);
   }
   return [...seen].sort();
 }
@@ -474,7 +520,39 @@ function isShellVariableDollar(text, dollarIndex) {
   return false;
 }
 
+function isPrefixedCurrencyDollar(text, dollarIndex) {
+  if (dollarIndex <= 0) return false;
+  const prefix = text.slice(Math.max(0, dollarIndex - 3), dollarIndex);
+  // 2-letter currency prefixes: US$, CA$, AU$, NZ$, HK$, NT$, TW$, SG$, MX$
+  if (/(?:^|[^A-Za-z])(?:US|CA|AU|NZ|HK|NT|TW|SG|MX)$/.test(prefix)) {
+    return true;
+  }
+  // 1-letter currency prefixes (require following digit to avoid math variables like $A$ or $S$): S$30, R$50, C$20, A$15
+  if (
+    /\d/.test(text[dollarIndex + 1] || '') &&
+    /(?:^|[^A-Za-z0-9_])(?:S|R|C|A|B|Z)$/.test(prefix)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isCustomIgnoredDollar(text, dollarIndex, customPatterns) {
+  if (!Array.isArray(customPatterns) || customPatterns.length === 0) return false;
+  for (const token of customPatterns) {
+    if (typeof token !== 'string' || token.length < 2 || token[0] !== '$') continue;
+    if (!text.startsWith(token, dollarIndex)) continue;
+    if (/[A-Za-z0-9_]$/.test(token)) {
+      const nextChar = text[dollarIndex + token.length] || '';
+      if (/[A-Za-z0-9_]/.test(nextChar)) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 function isCurrencyAmountStart(text, dollarIndex) {
+  if (isPrefixedCurrencyDollar(text, dollarIndex)) return true;
   const rest = text.slice(dollarIndex);
   // Comma-formatted currency: $1,200.50
   if (/^\$\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?=$|[\s/.,:;!?)'"\]}>])/.test(rest)) {
@@ -516,7 +594,7 @@ function isLikelyNonMathContent(tex) {
   return false;
 }
 
-function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true) {
+function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true, customPatterns = []) {
   if (typeof lineText !== 'string' || !lineText.includes('$')) return [];
   const matches = [];
   let i = 0;
@@ -545,7 +623,8 @@ function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true) {
         useSmartFilter &&
         (isFormatSpecifierDollar(lineText, i) ||
           isShellVariableDollar(lineText, i) ||
-          isCurrencyAmountStart(lineText, i))
+          isCurrencyAmountStart(lineText, i) ||
+          isCustomIgnoredDollar(lineText, i, customPatterns))
       ) {
         i += 1;
         continue;
@@ -562,7 +641,9 @@ function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true) {
             lineText[j - 1] &&
             !/\s/.test(lineText[j - 1]) &&
             !(lineText[j + 1] && /\d/.test(lineText[j + 1])) &&
-            !(useSmartFilter && isFormatSpecifierDollar(lineText, j))
+            !(useSmartFilter && isFormatSpecifierDollar(lineText, j)) &&
+            !(useSmartFilter && isPrefixedCurrencyDollar(lineText, j)) &&
+            !(useSmartFilter && isCustomIgnoredDollar(lineText, j, customPatterns))
           ) {
             foundClose = j;
             break;
@@ -772,7 +853,7 @@ function findTableLineNumbers(doc) {
   return tableLines;
 }
 
-function findNonTableInlineMath(doc, blockRanges, useSmartFilter) {
+function findNonTableInlineMath(doc, blockRanges, useSmartFilter, customPatterns = []) {
   const tableLines = findTableLineNumbers(doc);
   const matches = [];
   const totalLines = doc.lines;
@@ -819,7 +900,7 @@ function findNonTableInlineMath(doc, blockRanges, useSmartFilter) {
         (b) => line.from <= b.to && line.to >= b.from,
       );
       if (!insideBlock) {
-        for (const m of findInlineMathInLine(line.text, line.from, useSmartFilter)) {
+        for (const m of findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns)) {
           matches.push(m);
         }
       }
@@ -833,7 +914,12 @@ function findNonTableInlineMath(doc, blockRanges, useSmartFilter) {
 
 function findMathAtPosition(doc, pos, options = {}) {
   if (typeof pos !== 'number' || pos < 0 || pos > doc.length) return null;
-  const { allowBlock = true, allowInline = true, useSmartFilter = true } = options;
+  const {
+    allowBlock = true,
+    allowInline = true,
+    useSmartFilter = true,
+    customPatterns = [],
+  } = options;
 
   if (allowBlock) {
     const blocks = findDisplayMathBlocks(doc);
@@ -846,7 +932,7 @@ function findMathAtPosition(doc, pos, options = {}) {
 
   if (allowInline) {
     const line = doc.lineAt(pos);
-    const inlineMatches = findInlineMathInLine(line.text, line.from, useSmartFilter);
+    const inlineMatches = findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns);
     for (const item of inlineMatches) {
       if (pos >= item.from && pos <= item.to) {
         return item;
@@ -891,7 +977,7 @@ function buildTextLineDoc(fullText) {
   };
 }
 
-function findProtectedInlineRangesInLine(lineText, lineFrom) {
+function findProtectedInlineRangesInLine(lineText, lineFrom, customPatterns = []) {
   const ranges = [];
   let i = 0;
 
@@ -940,14 +1026,14 @@ function findProtectedInlineRangesInLine(lineText, lineFrom) {
   }
 
   // 3. Protect valid inline $...$ math expressions.
-  for (const m of findInlineMathInLine(lineText, lineFrom, true)) {
+  for (const m of findInlineMathInLine(lineText, lineFrom, true, customPatterns)) {
     ranges.push({ from: m.from, to: m.to });
   }
 
   return ranges;
 }
 
-function escapeNonMathDollarsInSelection(fullText, selFrom, selTo) {
+function escapeNonMathDollarsInSelection(fullText, selFrom, selTo, customPatterns = []) {
   if (typeof fullText !== 'string') return { text: '', count: 0 };
   const start = Math.max(0, Math.min(selFrom, fullText.length));
   const end = Math.max(start, Math.min(selTo, fullText.length));
@@ -1002,7 +1088,7 @@ function escapeNonMathDollarsInSelection(fullText, selFrom, selTo) {
     if (line.from >= end) break;
     if (!line.text.includes('$')) continue;
 
-    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from);
+    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from, customPatterns);
     for (const block of displayBlocks) {
       if (block.from <= line.to && block.to >= line.from) {
         protectedRanges.push({ from: block.from, to: block.to });
@@ -1193,12 +1279,12 @@ class InlineMathWidget extends WidgetType {
   }
 }
 
-function createMathPreviewField(includeInline, useSmartFilter) {
+function createMathPreviewField(includeInline, useSmartFilter, customPatterns = []) {
   const build = (state) => {
     if (!isLivePreview(state)) return Decoration.none;
     const blocks = findDisplayMathBlocks(state.doc);
     const inlineMatches = includeInline
-      ? findNonTableInlineMath(state.doc, blocks, useSmartFilter)
+      ? findNonTableInlineMath(state.doc, blocks, useSmartFilter, customPatterns)
       : [];
 
     if (!blocks.length && !inlineMatches.length) return Decoration.none;
@@ -1441,7 +1527,7 @@ function splitMarkdownTableRow(line) {
   return cells;
 }
 
-function extractMathSpanDetailsFromCell(cellText) {
+function extractMathSpanDetailsFromCell(cellText, customPatterns = []) {
   if (typeof cellText !== 'string' || !cellText.includes('$')) return [];
 
   const spans = [];
@@ -1503,8 +1589,12 @@ function extractMathSpanDetailsFromCell(cellText) {
           const isFalsePositive =
             isFormatSpecifierDollar(cellText, i) ||
             isFormatSpecifierDollar(cellText, foundClose) ||
+            isPrefixedCurrencyDollar(cellText, i) ||
+            isPrefixedCurrencyDollar(cellText, foundClose) ||
             isShellVariableDollar(cellText, i) ||
             isCurrencyAmountStart(cellText, i) ||
+            isCustomIgnoredDollar(cellText, i, customPatterns) ||
+            isCustomIgnoredDollar(cellText, foundClose, customPatterns) ||
             isLikelyNonMathContent(tex);
           spans.push({ raw, tex, display: false, isFalsePositive });
           i = foundClose + 1;
@@ -1519,8 +1609,8 @@ function extractMathSpanDetailsFromCell(cellText) {
   return spans;
 }
 
-function extractMathSpansFromCell(cellText) {
-  return extractMathSpanDetailsFromCell(cellText).map((item) => item.raw);
+function extractMathSpansFromCell(cellText, customPatterns = []) {
+  return extractMathSpanDetailsFromCell(cellText, customPatterns).map((item) => item.raw);
 }
 
 function findMarkdownTableNearLine(doc, approxLineNumber) {
@@ -1709,6 +1799,7 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+    this.activeTab = 'general';
   }
 
   addModeOptions(dropdown, includeEnabled = true) {
@@ -1722,10 +1813,85 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
     return dropdown;
   }
 
+  renderChipList(cardEl, items, formatLabel, emptyKey, onRemove) {
+    const chipArea = cardEl.createDiv({ cls: 'mpc-chip-list' });
+    if (!items.length) {
+      chipArea.createEl('span', {
+        text: this.plugin.t(emptyKey),
+        cls: 'mpc-card-empty',
+      });
+      return;
+    }
+
+    for (const item of items) {
+      const label = formatLabel(item);
+      const chipEl = chipArea.createDiv({ cls: 'mpc-chip' });
+      chipEl.createSpan({ text: label, cls: 'mpc-chip-text' });
+      const removeBtn = chipEl.createEl('button', {
+        text: '×',
+        cls: 'mpc-chip-remove',
+        attr: {
+          type: 'button',
+          'aria-label': this.plugin.t('removeChipLabel', { item: label }),
+          title: this.plugin.t('removeChipLabel', { item: label }),
+        },
+      });
+      removeBtn.addEventListener('click', () => {
+        void onRemove(item);
+      });
+    }
+  }
+
   display() {
     const { containerEl } = this;
+    void this.plugin.syncSettingsFromDiskIfChanged(false);
     containerEl.empty();
 
+    const smartCount = this.plugin.settings.customIgnorePatterns.length;
+    const rulesCount =
+      this.plugin.settings.disabledTags.length +
+      Object.keys(this.plugin.settings.folderRules).length +
+      Object.keys(this.plugin.settings.noteOverrides).length;
+
+    const tabBar = containerEl.createDiv({ cls: 'mpc-settings-tabs', attr: { role: 'tablist' } });
+    const tabs = [
+      { id: 'general', label: this.plugin.t('tabGeneral'), count: 0 },
+      { id: 'smart', label: this.plugin.t('tabSmart'), count: smartCount },
+      { id: 'rules', label: this.plugin.t('tabRules'), count: rulesCount },
+    ];
+
+    for (const tab of tabs) {
+      const isActive = this.activeTab === tab.id;
+      const btn = tabBar.createEl('button', {
+        cls: `mpc-settings-tab${isActive ? ' is-active' : ''}`,
+        attr: {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': isActive ? 'true' : 'false',
+        },
+      });
+      btn.createSpan({ text: tab.label });
+      if (tab.count > 0) {
+        btn.createSpan({ text: String(tab.count), cls: 'mpc-tab-badge' });
+      }
+      btn.addEventListener('click', () => {
+        if (this.activeTab === tab.id) return;
+        this.activeTab = tab.id;
+        this.display();
+      });
+    }
+
+    const panelEl = containerEl.createDiv({ cls: 'mpc-settings-panel' });
+    if (this.activeTab === 'smart') {
+      this.renderSmartTab(panelEl);
+    } else if (this.activeTab === 'rules') {
+      this.renderRulesTab(panelEl);
+    } else {
+      this.renderGeneralTab(panelEl);
+    }
+  }
+
+  renderGeneralTab(containerEl) {
     // General settings (no top-level plugin-name heading per Obsidian Plugin Guidelines).
     new Setting(containerEl)
       .setName(this.plugin.t('languageName'))
@@ -1841,8 +2007,9 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
             }
           });
       });
+  }
 
-    // Smart Math Guard & Hover Preview section.
+  renderSmartTab(containerEl) {
     new Setting(containerEl)
       .setName(this.plugin.t('smartHeading'))
       .setDesc(this.plugin.t('smartDesc'))
@@ -1890,6 +2057,74 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
           });
       });
 
+    // Custom non-math $ prefixes card (input + chip list inside one card).
+    const customCard = containerEl.createDiv({ cls: 'mpc-card-group' });
+    let pendingPrefixInput = '';
+    const addCustomPrefixes = async () => {
+      const parsed = parseCustomIgnorePatterns(pendingPrefixInput);
+      if (parsed.length === 0) {
+        new Notice(this.plugin.t('customIgnorePatternRequired'));
+        return;
+      }
+      const previous = this.plugin.settings.customIgnorePatterns;
+      const merged = parseCustomIgnorePatterns([...previous, ...parsed]);
+      this.plugin.settings.customIgnorePatterns = merged;
+      try {
+        await this.plugin.persistData();
+        this.plugin.refreshAllEditors();
+        this.display();
+      } catch (error) {
+        this.plugin.settings.customIgnorePatterns = previous;
+        console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+        new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+      }
+    };
+
+    new Setting(customCard)
+      .setName(this.plugin.t('customIgnorePatternsName'))
+      .setDesc(this.plugin.t('customIgnorePatternsDesc'))
+      .addText((text) => {
+        text
+          .setPlaceholder(this.plugin.t('customIgnorePatternsPlaceholder'))
+          .onChange((value) => {
+            pendingPrefixInput = value;
+          });
+        text.inputEl.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void addCustomPrefixes();
+          }
+        });
+      })
+      .addButton((button) => {
+        button
+          .setButtonText(this.plugin.t('addButton'))
+          .setCta()
+          .onClick(() => {
+            void addCustomPrefixes();
+          });
+      });
+
+    this.renderChipList(
+      customCard,
+      this.plugin.settings.customIgnorePatterns,
+      (item) => item,
+      'customIgnorePatternsEmpty',
+      async (target) => {
+        const previous = this.plugin.settings.customIgnorePatterns;
+        this.plugin.settings.customIgnorePatterns = previous.filter((p) => p !== target);
+        try {
+          await this.plugin.persistData();
+          this.plugin.refreshAllEditors();
+          this.display();
+        } catch (error) {
+          this.plugin.settings.customIgnorePatterns = previous;
+          console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+          new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+        }
+      },
+    );
+
     new Setting(containerEl)
       .setName(this.plugin.t('hoverPreviewName'))
       .setDesc(this.plugin.t('hoverPreviewDesc'))
@@ -1916,7 +2151,9 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
             }
           });
       });
+  }
 
+  renderRulesTab(containerEl) {
     // Automatic rules section.
     new Setting(containerEl)
       .setName(this.plugin.t('rulesHeading'))
@@ -1945,29 +2182,78 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
           });
       });
 
-    new Setting(containerEl)
+    // Tag rules card (input + chip list + tag mode inside one card).
+    const tagCard = containerEl.createDiv({ cls: 'mpc-card-group' });
+    let pendingTagInput = '';
+    const addTags = async () => {
+      const parsed = parseTagList(pendingTagInput);
+      if (parsed.length === 0) {
+        new Notice(this.plugin.t('tagRequired'));
+        return;
+      }
+      const previous = this.plugin.settings.disabledTags;
+      const merged = [...new Set([...previous, ...parsed])].sort();
+      this.plugin.settings.disabledTags = merged;
+      try {
+        await this.plugin.persistData();
+        this.plugin.refreshAllEditors();
+        this.plugin.updateUiIndicators();
+        this.display();
+      } catch (error) {
+        this.plugin.settings.disabledTags = previous;
+        console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+        new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+      }
+    };
+
+    new Setting(tagCard)
       .setName(this.plugin.t('disabledTagsName'))
       .setDesc(this.plugin.t('disabledTagsDesc'))
       .addText((text) => {
         text
           .setPlaceholder(this.plugin.t('disabledTagsPlaceholder'))
-          .setValue(this.plugin.settings.disabledTags.join(', '))
-          .onChange(async (value) => {
-            const previous = this.plugin.settings.disabledTags;
-            this.plugin.settings.disabledTags = parseTagList(value);
-            try {
-              await this.plugin.persistData();
-              this.plugin.refreshAllEditors();
-              this.plugin.updateUiIndicators();
-            } catch (error) {
-              this.plugin.settings.disabledTags = previous;
-              console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
-              new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
-            }
+          .onChange((value) => {
+            pendingTagInput = value;
+          });
+        text.inputEl.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void addTags();
+          }
+        });
+      })
+      .addButton((button) => {
+        button
+          .setButtonText(this.plugin.t('addButton'))
+          .setCta()
+          .onClick(() => {
+            void addTags();
           });
       });
 
-    new Setting(containerEl)
+    this.renderChipList(
+      tagCard,
+      this.plugin.settings.disabledTags,
+      (tag) => `#${tag}`,
+      'disabledTagsEmpty',
+      async (target) => {
+        const previous = this.plugin.settings.disabledTags;
+        this.plugin.settings.disabledTags = previous.filter((t) => t !== target);
+        try {
+          await this.plugin.persistData();
+          this.plugin.refreshAllEditors();
+          this.plugin.updateUiIndicators();
+          this.display();
+        } catch (error) {
+          this.plugin.settings.disabledTags = previous;
+          console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+          new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+        }
+      },
+    );
+
+    const tagFooter = tagCard.createDiv({ cls: 'mpc-card-footer' });
+    new Setting(tagFooter)
       .setName(this.plugin.t('tagModeName'))
       .setDesc(this.plugin.t('tagModeDesc'))
       .addDropdown((dropdown) => {
@@ -1989,10 +2275,22 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
           });
       });
 
+    // Folder rules card (header + nested folder list inside one card).
+    const folderCard = containerEl.createDiv({ cls: 'mpc-card-group' });
     let pendingFolderPath = '';
     let pendingFolderState = this.plugin.settings.preferredOffMode;
+    const submitFolderRule = () => {
+      const normalized = normalizeVaultPath(pendingFolderPath);
+      if (!normalized) {
+        new Notice(this.plugin.t('folderPathRequired'));
+        return;
+      }
+      this.plugin.requestFolderRuleChange(normalized, pendingFolderState, () => {
+        this.display();
+      });
+    };
 
-    new Setting(containerEl)
+    new Setting(folderCard)
       .setName(this.plugin.t('addFolderRuleName'))
       .setDesc(this.plugin.t('addFolderRuleDesc'))
       .addText((text) => {
@@ -2001,6 +2299,12 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
           .onChange((value) => {
             pendingFolderPath = value;
           });
+        text.inputEl.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            submitFolderRule();
+          }
+        });
       })
       .addDropdown((dropdown) => {
         this.addModeOptions(dropdown, true)
@@ -2013,30 +2317,21 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
         button
           .setButtonText(this.plugin.t('addButton'))
           .setCta()
-          .onClick(() => {
-            const normalized = normalizeVaultPath(pendingFolderPath);
-            if (!normalized) {
-              new Notice(this.plugin.t('folderPathRequired'));
-              return;
-            }
-            this.plugin.requestFolderRuleChange(normalized, pendingFolderState, () => {
-              this.display();
-            });
-          });
+          .onClick(submitFolderRule);
       });
 
     const folderEntries = Object.entries(this.plugin.settings.folderRules).sort(([a], [b]) =>
       a.localeCompare(b),
     );
-
+    const folderSublist = folderCard.createDiv({ cls: 'mpc-card-sublist' });
     if (folderEntries.length === 0) {
-      containerEl.createEl('p', {
+      folderSublist.createEl('p', {
         text: this.plugin.t('folderRuleEmpty'),
-        cls: 'mpc-empty-note',
+        cls: 'mpc-card-empty',
       });
     } else {
       for (const [folderPath, mode] of folderEntries) {
-        new Setting(containerEl)
+        new Setting(folderSublist)
           .setName(folderPath)
           .setDesc(
             this.plugin.t('folderRuleEntryDesc', {
@@ -2050,6 +2345,56 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
                 this.plugin.requestFolderRuleChange(folderPath, null, () => {
                   this.display();
                 });
+              });
+          });
+      }
+    }
+
+    // Per-note overrides section (card containing header + nested list).
+    new Setting(containerEl)
+      .setName(this.plugin.t('overridesHeading'))
+      .setDesc(this.plugin.t('overridesDesc'))
+      .setHeading();
+
+    const overrideEntries = Object.entries(this.plugin.settings.noteOverrides).sort(([a], [b]) =>
+      a.localeCompare(b),
+    );
+    const overrideCount = overrideEntries.length;
+    const overridesCard = containerEl.createDiv({ cls: 'mpc-card-group' });
+    new Setting(overridesCard)
+      .setName(this.plugin.t('clearOverridesName'))
+      .setDesc(this.plugin.t('clearOverridesDesc', { count: overrideCount }))
+      .addButton((button) => {
+        button
+          .setButtonText(this.plugin.t('clearOverridesButton'))
+          .setDisabled(overrideCount === 0)
+          .onClick(async () => {
+            await this.plugin.clearAllNoteOverrides();
+            this.display();
+          });
+      });
+
+    const overridesSublist = overridesCard.createDiv({ cls: 'mpc-card-sublist' });
+    if (overrideCount === 0) {
+      overridesSublist.createEl('p', {
+        text: this.plugin.t('overridesEmpty'),
+        cls: 'mpc-card-empty',
+      });
+    } else {
+      for (const [notePath, mode] of overrideEntries) {
+        new Setting(overridesSublist)
+          .setName(notePath)
+          .setDesc(
+            this.plugin.t('folderRuleEntryDesc', {
+              state: this.plugin.getModeLabel(mode),
+            }),
+          )
+          .addButton((button) => {
+            button
+              .setButtonText(this.plugin.t('removeButton'))
+              .onClick(async () => {
+                await this.plugin.resetNoteOverrideByPath(notePath);
+                this.display();
               });
           });
       }
@@ -2083,50 +2428,6 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
             new BulkApplyConfirmationModal(this.app, this.plugin, false).open();
           });
       });
-
-    // Per-note overrides section.
-    new Setting(containerEl)
-      .setName(this.plugin.t('overridesHeading'))
-      .setDesc(this.plugin.t('overridesDesc'))
-      .setHeading();
-
-    const overrideEntries = Object.entries(this.plugin.settings.noteOverrides).sort(([a], [b]) =>
-      a.localeCompare(b),
-    );
-    const overrideCount = overrideEntries.length;
-    new Setting(containerEl)
-      .setName(this.plugin.t('clearOverridesName'))
-      .setDesc(this.plugin.t('clearOverridesDesc', { count: overrideCount }))
-      .addButton((button) => {
-        button
-          .setButtonText(this.plugin.t('clearOverridesButton'))
-          .setDisabled(overrideCount === 0)
-          .onClick(async () => {
-            await this.plugin.clearAllNoteOverrides();
-            this.display();
-          });
-      });
-
-    if (overrideCount > 0) {
-      const listEl = containerEl.createDiv({ cls: 'mpc-overrides-list' });
-      for (const [notePath, mode] of overrideEntries) {
-        new Setting(listEl)
-          .setName(notePath)
-          .setDesc(
-            this.plugin.t('folderRuleEntryDesc', {
-              state: this.plugin.getModeLabel(mode),
-            }),
-          )
-          .addButton((button) => {
-            button
-              .setButtonText(this.plugin.t('removeButton'))
-              .onClick(async () => {
-                await this.plugin.resetNoteOverrideByPath(notePath);
-                this.display();
-              });
-          });
-      }
-    }
   }
 }
 
@@ -2138,6 +2439,11 @@ class MathPreviewControlPlugin extends Plugin {
     this.saveQueue = Promise.resolve();
     this.statusBarEl = null;
     this.settingTab = null;
+    this.smartFieldCache = new Map();
+    this.lastSerializedSnapshot = '';
+    this.lastKnownDataStatKey = '';
+    this.isSyncingFromDisk = false;
+    this.lastDiskSyncCheckAt = 0;
     this.popover = new MathPreviewPopover();
     this.popoverOwner = null;
 
@@ -2174,7 +2480,25 @@ class MathPreviewControlPlugin extends Plugin {
     }
     this.popoverOwner = null;
     this.settingTab = null;
+    this.smartFieldCache?.clear();
     this.removeAllHeaderButtons();
+  }
+
+  getGuardedMathField(smartFilter) {
+    if (!smartFilter) return guardedMathPreviewFieldBasic;
+    const customPatterns = Array.isArray(this.settings?.customIgnorePatterns)
+      ? this.settings.customIgnorePatterns
+      : [];
+    if (customPatterns.length === 0) return guardedMathPreviewFieldSmart;
+    const cacheKey = customPatterns.join('\0');
+    if (!this.smartFieldCache) this.smartFieldCache = new Map();
+    let field = this.smartFieldCache.get(cacheKey);
+    if (!field) {
+      field = createMathPreviewField(true, true, [...customPatterns]);
+      if (this.smartFieldCache.size > 12) this.smartFieldCache.clear();
+      this.smartFieldCache.set(cacheKey, field);
+    }
+    return field;
   }
 
   getResolvedLanguage() {
@@ -2228,68 +2552,70 @@ class MathPreviewControlPlugin extends Plugin {
     }
   }
 
-  async loadSettings() {
-    const stored = (await this.loadData()) || {};
+  normalizeSettingsData(stored = {}) {
+    const raw = stored && typeof stored === 'object' ? stored : {};
 
     const interfaceLanguage =
-      stored.interfaceLanguage === 'ko' ||
-      stored.interfaceLanguage === 'en' ||
-      stored.interfaceLanguage === 'auto'
-        ? stored.interfaceLanguage
+      raw.interfaceLanguage === 'ko' ||
+      raw.interfaceLanguage === 'en' ||
+      raw.interfaceLanguage === 'auto'
+        ? raw.interfaceLanguage
         : DEFAULT_SETTINGS.interfaceLanguage;
 
     let defaultMode = DEFAULT_SETTINGS.defaultMode;
-    if (isValidMode(stored.defaultMode)) {
-      defaultMode = stored.defaultMode;
-    } else if (typeof stored.defaultDisabled === 'boolean') {
-      defaultMode = stored.defaultDisabled ? 'disabled' : 'enabled';
-    } else if (typeof stored.disableMathPreviewForNewNotes === 'boolean') {
-      defaultMode = stored.disableMathPreviewForNewNotes ? 'disabled' : 'enabled';
+    if (isValidMode(raw.defaultMode)) {
+      defaultMode = raw.defaultMode;
+    } else if (typeof raw.defaultDisabled === 'boolean') {
+      defaultMode = raw.defaultDisabled ? 'disabled' : 'enabled';
+    } else if (typeof raw.disableMathPreviewForNewNotes === 'boolean') {
+      defaultMode = raw.disableMathPreviewForNewNotes ? 'disabled' : 'enabled';
     }
 
-    const preferredOffMode = isValidOffMode(stored.preferredOffMode)
-      ? stored.preferredOffMode
+    const preferredOffMode = isValidOffMode(raw.preferredOffMode)
+      ? raw.preferredOffMode
       : DEFAULT_SETTINGS.preferredOffMode;
 
     const showStatusBar =
-      typeof stored.showStatusBar === 'boolean'
-        ? stored.showStatusBar
+      typeof raw.showStatusBar === 'boolean'
+        ? raw.showStatusBar
         : DEFAULT_SETTINGS.showStatusBar;
 
-    const headerButtonVisibility = HEADER_VISIBILITY_OPTIONS.has(stored.headerButtonVisibility)
-      ? stored.headerButtonVisibility
+    const headerButtonVisibility = HEADER_VISIBILITY_OPTIONS.has(raw.headerButtonVisibility)
+      ? raw.headerButtonVisibility
       : DEFAULT_SETTINGS.headerButtonVisibility;
 
     const guardSingleLineMath =
-      typeof stored.guardSingleLineMath === 'boolean'
-        ? stored.guardSingleLineMath
+      typeof raw.guardSingleLineMath === 'boolean'
+        ? raw.guardSingleLineMath
         : DEFAULT_SETTINGS.guardSingleLineMath;
 
     const smartPatternFilter =
-      typeof stored.smartPatternFilter === 'boolean'
-        ? stored.smartPatternFilter
+      typeof raw.smartPatternFilter === 'boolean'
+        ? raw.smartPatternFilter
         : DEFAULT_SETTINGS.smartPatternFilter;
 
-    const hoverPreviewMode = POPOVER_MODES.has(stored.hoverPreviewMode)
-      ? stored.hoverPreviewMode
+    const customIgnorePatterns = parseCustomIgnorePatterns(raw.customIgnorePatterns);
+
+    const hoverPreviewMode = POPOVER_MODES.has(raw.hoverPreviewMode)
+      ? raw.hoverPreviewMode
       : DEFAULT_SETTINGS.hoverPreviewMode;
 
     const readFrontmatterProperty =
-      typeof stored.readFrontmatterProperty === 'boolean'
-        ? stored.readFrontmatterProperty
+      typeof raw.readFrontmatterProperty === 'boolean'
+        ? raw.readFrontmatterProperty
         : DEFAULT_SETTINGS.readFrontmatterProperty;
 
-    const disabledTags = Array.isArray(stored.disabledTags)
-      ? [...new Set(stored.disabledTags.map(normalizeTag).filter(Boolean))].sort()
+    const disabledTags = Array.isArray(raw.disabledTags)
+      ? [...new Set(raw.disabledTags.map(normalizeTag).filter(Boolean))].sort()
       : [];
 
-    const tagMode = isValidOffMode(stored.tagMode)
-      ? stored.tagMode
+    const tagMode = isValidOffMode(raw.tagMode)
+      ? raw.tagMode
       : DEFAULT_SETTINGS.tagMode;
 
     const folderRules = {};
-    if (stored.folderRules && typeof stored.folderRules === 'object') {
-      for (const [rawPath, value] of Object.entries(stored.folderRules)) {
+    if (raw.folderRules && typeof raw.folderRules === 'object') {
+      for (const [rawPath, value] of Object.entries(raw.folderRules)) {
         const normalized = normalizeVaultPath(rawPath);
         if (normalized && isValidMode(value)) {
           folderRules[normalized] = value;
@@ -2298,15 +2624,15 @@ class MathPreviewControlPlugin extends Plugin {
     }
 
     const noteOverrides = {};
-    if (stored.noteOverrides && typeof stored.noteOverrides === 'object') {
-      for (const [rawPath, value] of Object.entries(stored.noteOverrides)) {
+    if (raw.noteOverrides && typeof raw.noteOverrides === 'object') {
+      for (const [rawPath, value] of Object.entries(raw.noteOverrides)) {
         const normalized = normalizeVaultPath(rawPath);
         if (normalized && normalized !== '/' && isValidMode(value)) {
           noteOverrides[normalized] = value;
         }
       }
-    } else if (Array.isArray(stored.disabledNotePaths)) {
-      for (const rawPath of stored.disabledNotePaths) {
+    } else if (Array.isArray(raw.disabledNotePaths)) {
+      for (const rawPath of raw.disabledNotePaths) {
         if (typeof rawPath !== 'string') continue;
         const normalized = normalizeVaultPath(rawPath);
         if (normalized && normalized !== '/') {
@@ -2315,7 +2641,7 @@ class MathPreviewControlPlugin extends Plugin {
       }
     }
 
-    this.settings = {
+    return {
       interfaceLanguage,
       defaultMode,
       preferredOffMode,
@@ -2323,6 +2649,7 @@ class MathPreviewControlPlugin extends Plugin {
       headerButtonVisibility,
       guardSingleLineMath,
       smartPatternFilter,
+      customIgnorePatterns,
       hoverPreviewMode,
       readFrontmatterProperty,
       disabledTags,
@@ -2332,38 +2659,128 @@ class MathPreviewControlPlugin extends Plugin {
     };
   }
 
-  persistData() {
+  buildSettingsSnapshot(settingsObj) {
     const sortedFolders = {};
-    for (const key of Object.keys(this.settings.folderRules).sort()) {
-      sortedFolders[key] = this.settings.folderRules[key];
+    for (const key of Object.keys(settingsObj.folderRules).sort()) {
+      sortedFolders[key] = settingsObj.folderRules[key];
     }
 
     const sortedOverrides = {};
-    for (const key of Object.keys(this.settings.noteOverrides).sort()) {
-      sortedOverrides[key] = this.settings.noteOverrides[key];
+    for (const key of Object.keys(settingsObj.noteOverrides).sort()) {
+      sortedOverrides[key] = settingsObj.noteOverrides[key];
     }
 
-    const snapshot = {
-      interfaceLanguage: this.settings.interfaceLanguage,
-      defaultMode: this.settings.defaultMode,
-      preferredOffMode: this.settings.preferredOffMode,
-      showStatusBar: this.settings.showStatusBar,
-      headerButtonVisibility: this.settings.headerButtonVisibility,
-      guardSingleLineMath: this.settings.guardSingleLineMath,
-      smartPatternFilter: this.settings.smartPatternFilter,
-      hoverPreviewMode: this.settings.hoverPreviewMode,
-      readFrontmatterProperty: this.settings.readFrontmatterProperty,
-      disabledTags: [...this.settings.disabledTags].sort(),
-      tagMode: this.settings.tagMode,
+    return {
+      interfaceLanguage: settingsObj.interfaceLanguage,
+      defaultMode: settingsObj.defaultMode,
+      preferredOffMode: settingsObj.preferredOffMode,
+      showStatusBar: settingsObj.showStatusBar,
+      headerButtonVisibility: settingsObj.headerButtonVisibility,
+      guardSingleLineMath: settingsObj.guardSingleLineMath,
+      smartPatternFilter: settingsObj.smartPatternFilter,
+      customIgnorePatterns: [...settingsObj.customIgnorePatterns].sort(),
+      hoverPreviewMode: settingsObj.hoverPreviewMode,
+      readFrontmatterProperty: settingsObj.readFrontmatterProperty,
+      disabledTags: [...settingsObj.disabledTags].sort(),
+      tagMode: settingsObj.tagMode,
       folderRules: sortedFolders,
       noteOverrides: sortedOverrides,
     };
+  }
+
+  getDataFilePath() {
+    const configDir = this.app?.vault?.configDir || '.obsidian';
+    const pluginDir =
+      this.manifest?.dir || `${configDir}/plugins/${this.manifest?.id || 'math-preview-control'}`;
+    return normalizePath(`${pluginDir}/data.json`);
+  }
+
+  async recordDataFileStat() {
+    try {
+      const stat = await this.app?.vault?.adapter?.stat?.(this.getDataFilePath());
+      if (stat && typeof stat.mtime === 'number' && typeof stat.size === 'number') {
+        this.lastKnownDataStatKey = `${stat.mtime}:${stat.size}`;
+      }
+    } catch (_error) {
+      // Ignore adapter stat failures on unsupported environments.
+    }
+  }
+
+  async checkDataFileStatAndSync() {
+    if (!this.isLoaded || this.isSyncingFromDisk) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const isSettingsOpen = Boolean(this.settingTab?.containerEl?.isConnected);
+    if (!Platform?.isMobile && !isSettingsOpen) return;
+
+    try {
+      const stat = await this.app?.vault?.adapter?.stat?.(this.getDataFilePath());
+      if (!stat || typeof stat.mtime !== 'number' || typeof stat.size !== 'number') return;
+      const statKey = `${stat.mtime}:${stat.size}`;
+      if (!this.lastKnownDataStatKey) {
+        this.lastKnownDataStatKey = statKey;
+        return;
+      }
+      if (statKey === this.lastKnownDataStatKey) return;
+      this.lastKnownDataStatKey = statKey;
+      await this.syncSettingsFromDiskIfChanged(true);
+    } catch (_error) {
+      // Ignore transient filesystem stat errors during sync.
+    }
+  }
+
+  async loadSettings() {
+    const stored = (await this.loadData()) || {};
+    this.settings = this.normalizeSettingsData(stored);
+    this.lastSerializedSnapshot = JSON.stringify(this.buildSettingsSnapshot(this.settings));
+    await this.recordDataFileStat();
+  }
+
+  persistData() {
+    const snapshot = this.buildSettingsSnapshot(this.settings);
+    const serialized = JSON.stringify(snapshot);
 
     this.saveQueue = this.saveQueue
       .catch(() => undefined)
-      .then(() => this.saveData(snapshot));
+      .then(async () => {
+        await this.saveData(snapshot);
+        this.lastSerializedSnapshot = serialized;
+        await this.recordDataFileStat();
+      });
 
     return this.saveQueue;
+  }
+
+  async syncSettingsFromDiskIfChanged(force = false) {
+    if (!this.isLoaded || this.isSyncingFromDisk) return false;
+    const now = Date.now();
+    if (!force && now - this.lastDiskSyncCheckAt < 2500) return false;
+    this.lastDiskSyncCheckAt = now;
+    this.isSyncingFromDisk = true;
+
+    try {
+      await this.saveQueue.catch(() => undefined);
+      if (!this.isLoaded) return false;
+      const stored = (await this.loadData()) || {};
+      const candidate = this.normalizeSettingsData(stored);
+      const serialized = JSON.stringify(this.buildSettingsSnapshot(candidate));
+      await this.recordDataFileStat();
+      if (serialized === this.lastSerializedSnapshot) return false;
+
+      this.settings = candidate;
+      this.lastSerializedSnapshot = serialized;
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      return true;
+    } catch (_error) {
+      return false;
+    } finally {
+      this.isSyncingFromDisk = false;
+    }
+  }
+
+  async onExternalSettingsChange() {
+    await this.syncSettingsFromDiskIfChanged(true);
   }
 
   registerSettingsTab() {
@@ -2485,7 +2902,15 @@ class MathPreviewControlPlugin extends Plugin {
     const selFrom = editor.posToOffset(fromPos);
     const selTo = editor.posToOffset(toPos);
     const fullText = editor.getValue();
-    const { text, count } = escapeNonMathDollarsInSelection(fullText, selFrom, selTo);
+    const customPatterns = this.settings.smartPatternFilter
+      ? this.settings.customIgnorePatterns
+      : [];
+    const { text, count } = escapeNonMathDollarsInSelection(
+      fullText,
+      selFrom,
+      selTo,
+      customPatterns,
+    );
 
     if (count === 0) {
       new Notice(this.t('noticeNoDollarsToEscape'));
@@ -2502,6 +2927,25 @@ class MathPreviewControlPlugin extends Plugin {
       this.settings.noteOverrides,
       file.path,
     );
+
+    const reason = this.getResolvedReasonText(resolved);
+    targetMenu.addItem((subItem) => {
+      subItem
+        .setTitle(`${prefix}${this.t('menuActiveSource', { reason })}`)
+        .setIcon('info');
+      if (Platform?.isMobile) {
+        subItem.onClick(() => {
+          new Notice(
+            `${this.getModeLabel(resolved.mode)} (${reason})`,
+          );
+        });
+      } else {
+        subItem.setDisabled(true);
+      }
+    });
+    if (!prefix) {
+      targetMenu.addSeparator();
+    }
 
     const noteOptions = [
       { mode: 'enabled', key: 'menuNoteEnable' },
@@ -2636,12 +3080,26 @@ class MathPreviewControlPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => {
       this.hideAllPopovers();
       this.updateUiIndicators();
+      void this.syncSettingsFromDiskIfChanged(false);
     }));
     this.registerEvent(this.app.workspace.on('file-open', () => {
       this.hideAllPopovers();
       this.updateUiIndicators();
+      void this.syncSettingsFromDiskIfChanged(false);
     }));
     this.registerEvent(this.app.workspace.on('layout-change', () => this.updateUiIndicators()));
+    if (typeof window !== 'undefined') {
+      this.registerDomEvent(window, 'focus', () => {
+        void this.syncSettingsFromDiskIfChanged(true);
+      });
+    }
+    if (typeof document !== 'undefined') {
+      this.registerDomEvent(document, 'visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          void this.syncSettingsFromDiskIfChanged(true);
+        }
+      });
+    }
   }
 
   shouldShowHeaderButton() {
@@ -2650,18 +3108,23 @@ class MathPreviewControlPlugin extends Plugin {
     return Boolean(Platform?.isMobile);
   }
 
+  getResolvedReasonText(resolved) {
+    if (resolved.source === 'note') return this.t('reasonNote');
+    if (resolved.source === 'frontmatter') {
+      return this.t('reasonFrontmatter', { detail: resolved.detail });
+    }
+    if (resolved.source === 'folder') {
+      return this.t('reasonFolder', { detail: resolved.detail });
+    }
+    if (resolved.source === 'tag') {
+      return this.t('reasonTag', { detail: resolved.detail });
+    }
+    return this.t('reasonDefault');
+  }
+
   buildTooltipForFile(file) {
     const resolved = this.resolveMathState(file);
-    let reason = this.t('reasonDefault');
-    if (resolved.source === 'note') {
-      reason = this.t('reasonNote');
-    } else if (resolved.source === 'frontmatter') {
-      reason = this.t('reasonFrontmatter', { detail: resolved.detail });
-    } else if (resolved.source === 'folder') {
-      reason = this.t('reasonFolder', { detail: resolved.detail });
-    } else if (resolved.source === 'tag') {
-      reason = this.t('reasonTag', { detail: resolved.detail });
-    }
+    const reason = this.getResolvedReasonText(resolved);
 
     return {
       resolved,
@@ -2859,6 +3322,23 @@ class MathPreviewControlPlugin extends Plugin {
         this.updateUiIndicators();
       }),
     );
+
+    this.registerEvent(
+      this.app.vault.on('raw', (rawPath) => {
+        if (typeof rawPath !== 'string') return;
+        if (normalizePath(rawPath) === this.getDataFilePath()) {
+          void this.syncSettingsFromDiskIfChanged(true);
+        }
+      }),
+    );
+
+    if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+      this.registerInterval(
+        window.setInterval(() => {
+          void this.checkDataFileStatAndSync();
+        }, 3500),
+      );
+    }
 
     this.app.workspace.onLayoutReady(() => {
       if (!this.isLoaded) return;
@@ -3183,16 +3663,24 @@ class MathPreviewControlPlugin extends Plugin {
           if (this.appliedMode === 'enabled') {
             return null;
           }
+          const customPatterns = plugin.settings.smartPatternFilter
+            ? plugin.settings.customIgnorePatterns
+            : [];
           if (isNested) {
-            return { allowBlock: true, allowInline: true, useSmartFilter: true };
+            return { allowBlock: true, allowInline: true, useSmartFilter: true, customPatterns };
           }
           if (this.appliedMode === 'disabled') {
-            return { allowBlock: true, allowInline: true, useSmartFilter: true };
+            return { allowBlock: true, allowInline: true, useSmartFilter: true, customPatterns };
           }
           if (this.appliedMode === 'inline-only') {
             // In inline-only mode, $ blocks become raw text when the cursor enters them,
             // so allow cursor popover on $ blocks while keeping hover restricted to inline math.
-            return { allowBlock: Boolean(isCursorTrigger), allowInline: true, useSmartFilter: true };
+            return {
+              allowBlock: Boolean(isCursorTrigger),
+              allowInline: true,
+              useSmartFilter: true,
+              customPatterns,
+            };
           }
           return null;
         }
@@ -3518,8 +4006,11 @@ class MathPreviewControlPlugin extends Plugin {
               const guardSingle = Boolean(plugin.settings.guardSingleLineMath);
               const smartFilter = Boolean(plugin.settings.smartPatternFilter);
               const useSmartGuard = inLivePreview && (guardSingle || smartFilter);
+              const customKey = smartFilter
+                ? (plugin.settings.customIgnorePatterns || []).join('\0')
+                : '';
 
-              const signature = `${inLivePreview ? 'LP' : 'SRC'}:${targetMode}:${guardSingle ? 1 : 0}:${smartFilter ? 1 : 0}`;
+              const signature = `${inLivePreview ? 'LP' : 'SRC'}:${targetMode}:${guardSingle ? 1 : 0}:${smartFilter ? 1 : 0}:${customKey}`;
               const changed = signature !== this.appliedSignature;
               const scrollAnchor = changed && isRootEditor ? this.captureScrollAnchor() : null;
 
@@ -3552,9 +4043,7 @@ class MathPreviewControlPlugin extends Plugin {
                 } else if (targetMode === 'tables-only') {
                   if (useSmartGuard) {
                     langExtension = Prec.high(noMathExtension);
-                    mathWidgetExtension = smartFilter
-                      ? guardedMathPreviewFieldSmart
-                      : guardedMathPreviewFieldBasic;
+                    mathWidgetExtension = plugin.getGuardedMathField(smartFilter);
                   } else {
                     langExtension = Prec.high(tableNoMathExtension);
                   }
@@ -3562,9 +4051,7 @@ class MathPreviewControlPlugin extends Plugin {
                   // Smart Math Guard: prevent multiline bleed & non-math false positives
                   // while keeping all valid LaTeX rendered.
                   langExtension = Prec.high(noMathExtension);
-                  mathWidgetExtension = smartFilter
-                    ? guardedMathPreviewFieldSmart
-                    : guardedMathPreviewFieldBasic;
+                  mathWidgetExtension = plugin.getGuardedMathField(smartFilter);
                 }
 
                 this.view.dispatch({
@@ -3693,7 +4180,12 @@ class MathPreviewControlPlugin extends Plugin {
                   if (!mathElements.length) return;
 
                   const mdCell = mdRow && typeof mdRow[colIndex] === 'string' ? mdRow[colIndex] : null;
-                  const spanDetails = mdCell ? extractMathSpanDetailsFromCell(mdCell) : [];
+                  const customPatterns = plugin.settings.smartPatternFilter
+                    ? plugin.settings.customIgnorePatterns
+                    : [];
+                  const spanDetails = mdCell
+                    ? extractMathSpanDetailsFromCell(mdCell, customPatterns)
+                    : [];
 
                   mathElements.forEach((mathEl, mathIndex) => {
                     const detail = spanDetails[mathIndex] || null;
@@ -4002,9 +4494,12 @@ module.exports._internals = {
   parseFrontmatterMathMode,
   isFormatSpecifierDollar,
   isShellVariableDollar,
+  isPrefixedCurrencyDollar,
+  isCustomIgnoredDollar,
   isCurrencyAmountStart,
   isLikelyNonMathContent,
   getAncestorFolderPaths,
   isDescendantPath,
   parseTagList,
+  parseCustomIgnorePatterns,
 };

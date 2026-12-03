@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 - 2026-12-03
+
+- Redesign the plugin settings UI with a **3-tab layout** (**General** · **Smart Guard** · **Rules & Overrides** with count badges), **integrated cards** nesting folder/note override lists inside their parent cards, and **chip lists** with one-click `×` removal for custom `$` prefixes and tag rules.
+- Expand **Smart Pattern Filter** to recognize prefixed multi-currency notation (`US$`, `CA$`, `AU$`, `NZ$`, `HK$`, `NT$`, `TW$`, `SG$`, `MX$`, plus digit-followed `S$`, `R$`, `C$`, `A$`, `B$`, `Z$`) across body text and Live Preview table cells.
+- Add **Custom non-math `$` prefixes** under Smart Math Guard: add tokens or prefixes (e.g. `$emit`, `$props`, `$state`, `$.`) via input + chip list to skip framework or domain-specific `$` patterns in Live Preview, tables, hover popovers, and the manual Safe Escape command.
+- Add **`onExternalSettingsChange()`** plus `vault` `raw` events, focus/visibility/note-switch checks, and lightweight `adapter.stat` polling on mobile and while Settings is open so `data.json` changes synced across desktop and mobile devices (Obsidian Sync, iCloud Drive, Syncthing, Git, etc.) apply automatically without restarting Obsidian.
+- Display the **active rule source** (e.g. `Active: folder rule: Dev/i18n`, `Active: this note override`) at the top of the status bar right-click menu and File Explorer **Math Preview** menu on both desktop and mobile.
+- Refresh the plugin settings tab immediately when note overrides or folder rules change while settings are open.
+- Add `CONTRIBUTING.md` and expand unit tests to cover prefixed currencies and custom non-math `$` prefixes.
+
 ## 1.3.0 - 2026-12-02
 
 - Add optional **read-only Frontmatter property (`math-preview`)** support (disabled by default in settings): reads `on`/`enabled`/`true`, `off`/`disabled`/`false`, `tables-only`, or `inline-only` directly from note frontmatter without ever writing to your notes.
