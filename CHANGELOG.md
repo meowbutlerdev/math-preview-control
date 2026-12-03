@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0 - 2026-12-03
+
+- Add the integrated **Inspect & Safe-Escape `$` in Current Note** modal (Command Palette, status bar right-click menu, and File Explorer **Math Preview** submenu):
+  - Scans every unescaped `$` in the current note (skipping frontmatter, code blocks, inline code, and already-escaped `\$`) with line numbers, table badges, and classification reasons (valid inline/display LaTeX vs. currency, prefixed currency, format specifier, shell variable, custom prefix, or unmatched `$`).
+  - Filter by **All**, **Non-math**, or **Math**, click any line number badge (`L12`) to jump directly to that line, and selectively check/uncheck non-math `$` entries before escaping them in a **single undoable step (`Cmd/Ctrl+Z`)** for Reading view, PDF export, GitHub, and Notion compatibility.
+- Upgrade the **Temporary Math Preview Popover**:
+  - Add configurable **Hover popover delay** (`0 ms`, `150 ms` default, `300 ms`) under **Settings → Smart Guard** to prevent flicker while sweeping across the editor.
+  - Add an interactive popover action bar with **Copy LaTeX** and one-click **Ignore `$prefix`** for non-math false-positive tokens.
+  - Display inline **LaTeX syntax error hints** (MathJax parse errors, unclosed/extra braces, unmatched `\left`/`\right`, trailing `\`) directly inside the popover, and highlight static syntax issues (such as a trailing `\`) on rendered math widgets even when Math Preview is **On**.
+  - Improve **mobile popover ergonomics** by respecting `visualViewport` above the virtual keyboard and automatically hiding the popover when a text range is selected so it never collides with the native selection toolbar.
+- Sync Live Preview **Callout widgets** (`.cm-callout`) with the active math mode by extracting raw math directly from the document (`Off` displays raw source for both inline `$` and block `$$` inside Callouts; `Inline only` displays raw inline `$` while keeping `$$` blocks rendered).
+- Align Settings cards (custom `$` prefixes, tag rules, folder rules, and per-note overrides) with Obsidian's native `.setting-item` card styling so corner radius, background, padding, and borders match built-in settings cards on both desktop and mobile.
+- Refactor `src/main.js` into modular source files (`constants.js`, `i18n.js`, `utils.js`, `scanner.js`, `widgets.js`, `popover.js`, `modals.js`, `settings-tab.js`, `main.js`) bundled by `esbuild`, and expand `scripts/check.mjs` and `scripts/test-internals.mjs` accordingly.
+
 ## 1.4.0 - 2026-12-03
 
 - Redesign the plugin settings UI with a **3-tab layout** (**General** · **Smart Guard** · **Rules & Overrides** with count badges), **integrated cards** nesting folder/note override lists inside their parent cards, and **chip lists** with one-click `×` removal for custom `$` prefixes and tag rules.

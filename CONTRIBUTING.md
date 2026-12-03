@@ -12,7 +12,7 @@ Before submitting a change, please keep these project principles in mind:
   - Do not enumerate the entire vault (`vault.getMarkdownFiles()` / `vault.getFiles()`).
   - Do not use `!important` or `mjx-container` selectors in `styles.css`.
   - Keep zero external runtime dependencies (`esbuild` is the only devDependency).
-- **Bilingual UI & docs**: Keep `en` and `ko` strings in `src/main.js`, plus `README.md` and `README.ko.md`, synchronized.
+- **Bilingual UI & docs**: Keep `en` and `ko` strings in `src/i18n.js`, plus `README.md` and `README.ko.md`, synchronized.
 
 ## Local development
 
@@ -22,7 +22,7 @@ npm run check
 npm run build
 ```
 
-- Source files: `src/main.js`, `styles.css`
+- Source files: `src/*.js` (entry point `src/main.js`), `styles.css`
 - Unit tests: `scripts/test-internals.mjs` (`npm test`)
 - Metadata checks: `scripts/check.mjs`
 - Production bundle: `main.js` (generated via `npm run build`)

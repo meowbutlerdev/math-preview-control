@@ -278,4 +278,113 @@ test('custom non-math $ prefixes work across inline math, tables, and safe escap
   assert.equal(escaped.text, 'Use \\$emit/\\$props and \\$.ajax/\\$.get with $E=mc^2$');
 });
 
+// 6. v1.5.0 Integrated Note $ Audit & Selective Safe Escape
+test('inspectNoteDollars classifies math, non-math reasons, tables, and skips code/frontmatter/escaped', () => {
+  const doc = [
+    '---',
+    'price: $100',
+    '---',
+    'Code `$HOME` and already escaped \\$20 stay skipped.',
+    'Cost is $19/mo and US$100, format %1$@, env $HOME, custom $emit.',
+    '| Col | Val |',
+    '| --- | --- |',
+    '| Price | $5 ~ $10 |',
+    'Valid inline $x^2$ and display:',
+    '$$',
+    'E = mc^2',
+    '$$',
+  ].join('\n');
+
+  const custom = _internals.parseCustomIgnorePatterns('$emit');
+  const report = _internals.inspectNoteDollars(doc, custom);
+
+  assert.equal(report.inlineMathCount, 1);
+  assert.equal(report.displayMathCount, 1);
+  assert.equal(report.nonMathCount, 7);
+  assert.equal(report.total, 9);
+
+  const nonMathItems = report.items.filter((i) => i.kind === 'non-math');
+  assert.deepEqual(
+    nonMathItems.map((i) => i.reason),
+    [
+      'currency',
+      'prefixed-currency',
+      'format-specifier',
+      'shell-variable',
+      'custom-prefix',
+      'currency',
+      'currency',
+    ],
+  );
+  assert.equal(nonMathItems[5].inTable, true);
+  assert.equal(nonMathItems[6].inTable, true);
+  assert.equal(nonMathItems[0].inTable, false);
+});
+
+test('applyEscapePositions selectively escapes only chosen offsets and returns minimal single-edit range', () => {
+  const doc = 'A $19/mo B $HOME C %1$@ D $x^2$';
+  const report = _internals.inspectNoteDollars(doc, []);
+  const nonMath = report.items.filter((i) => i.kind === 'non-math');
+  assert.equal(nonMath.length, 3);
+
+  // Escape only the 1st and 3rd non-math $, leaving $HOME unescaped.
+  const applied = _internals.applyEscapePositions(doc, [nonMath[2].escapePos, nonMath[0].escapePos]);
+  assert.equal(applied.count, 2);
+  assert.equal(applied.text, 'A \\$19/mo B $HOME C %1\\$@ D $x^2$');
+  assert.equal(
+    doc.slice(0, applied.rangeFrom) + applied.replacement + doc.slice(applied.rangeTo),
+    applied.text,
+  );
+});
+
+// 7. v1.5.0 Popover UX helpers (hover delay, custom prefix candidate, LaTeX syntax error hints)
+test('normalizeHoverDelay validates 0/150/300 options and falls back to 150', () => {
+  assert.equal(_internals.normalizeHoverDelay(0), 0);
+  assert.equal(_internals.normalizeHoverDelay('0'), 0);
+  assert.equal(_internals.normalizeHoverDelay(150), 150);
+  assert.equal(_internals.normalizeHoverDelay('300'), 300);
+  assert.equal(_internals.normalizeHoverDelay(999), 150);
+  assert.equal(_internals.normalizeHoverDelay(null), 150);
+});
+
+test('extractCustomPrefixCandidate suggests framework tokens while skipping valid math', () => {
+  assert.equal(_internals.extractCustomPrefixCandidate('emit("click")'), '$emit');
+  assert.equal(_internals.extractCustomPrefixCandidate('.ajax(url)'), '$.');
+  assert.equal(_internals.extractCustomPrefixCandidate('store.count 와 $store.total'), '$store');
+  assert.equal(_internals.extractCustomPrefixCandidate('store[0]'), '$store');
+  assert.equal(_internals.extractCustomPrefixCandidate('store와'), '$store');
+  assert.equal(_internals.extractCustomPrefixCandidate('emit("click")', ['$emit']), null);
+  assert.equal(_internals.extractCustomPrefixCandidate('x^2 + y^2'), null);
+  assert.equal(_internals.extractCustomPrefixCandidate('\\frac{1}{2}'), null);
+  assert.equal(_internals.extractCustomPrefixCandidate('sin(x)'), null);
+});
+
+test('detectLatexSyntaxError catches brace, left/right, and trailing backslash errors without false positives', () => {
+  assert.equal(_internals.detectLatexSyntaxError('\\frac{1}{2} + \\left(x\\right)'), null);
+  assert.equal(_internals.detectLatexSyntaxError('\\{a, b\\} \\\\ c'), null);
+  assert.equal(_internals.detectLatexSyntaxError('\\frac{1}{2')?.code, 'unclosed-brace');
+  assert.equal(_internals.detectLatexSyntaxError('x + y}')?.code, 'extra-brace');
+  assert.equal(_internals.detectLatexSyntaxError('\\left( x + y )')?.code, 'left-right-mismatch');
+  assert.equal(_internals.detectLatexSyntaxError('x + \\')?.code, 'trailing-backslash');
+});
+
+test('findCalloutMathNearLine extracts block and inline raw math from Live Preview callouts', () => {
+  const md = [
+    'Intro paragraph',
+    '',
+    '> [!note] Callout Formula',
+    '> Inline $a + b$ here',
+    '> $$E = mc^2$$',
+    '> $$',
+    '> x^2 + y^2',
+    '> $$',
+    '',
+    'After callout',
+  ].join('\n');
+  const parsed = _internals.findCalloutMathNearLine(makeDoc(md), 3);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.inlines, ['$a + b$']);
+  assert.deepEqual(parsed.blocks, ['$$E = mc^2$$', '$$\nx^2 + y^2\n$$']);
+});
+
 console.log(`All ${passed} unit tests passed.`);

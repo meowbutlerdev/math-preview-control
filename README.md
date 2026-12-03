@@ -41,8 +41,8 @@ Even when Math Preview is turned off, hover over or place the cursor inside any 
 
 - **Four Live Preview math modes**: Choose between **On** (default rendering), **Off** (disable all), **Tables only** (disable math only inside Live Preview Markdown tables), and **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks—including inside Callouts and blockquotes—rendered).
 - **Smart Math Guard**: Even when Math Preview is **On**, prevents single-`$` multiline bleed (so unclosed `$` never merges list items or breaks tables) and automatically skips common non-math `$` patterns such as currency (`$19/mo`, `$19.99`, `$5 ~ $10`, `US$100`, `HK$50`, `S$20`), format specifiers (`%1$@`, `%2$u`), shell/script variables (`$HOME`, `${VAR}`, `$env:PATH`, `$this->prop`), and regex capture groups (`$1`, `$2`). You can also add **custom non-math `$` prefixes** (such as `$emit`, `$props`, `$state`, `$.`) in settings.
-- **Hover / Cursor temporary math popover**: While Math Preview is disabled (`Off`, `Tables only`, or `Inline only`), hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover.
-- **Safe escape helper command (manual)**: Run **Escape Non-Math $ in Selection** from the Command Palette to escape only unescaped non-math `$` characters to `\$` in your current selection—skipping existing `\$`, frontmatter, code blocks/spans, and valid LaTeX expressions in one undoable edit.
+- **Hover / Cursor temporary math popover**: While Math Preview is disabled (`Off`, `Tables only`, or `Inline only`), hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover—with configurable hover delay (`0` / `150` / `300 ms`), **Copy LaTeX**, one-click **Ignore `$prefix`** for false positives, inline **LaTeX syntax error hints**, and mobile keyboard/selection-toolbar collision avoidance.
+- **Integrated note `$` audit & safe escape (manual)**: Run **Inspect & Safe-Escape `$` in Current Note** (from the Command Palette, status bar right-click menu, or File Explorer submenu) to inspect every unescaped `$` with line numbers and classification reasons, jump to any line, and selectively escape non-math `$` characters to `\$` in a single undoable edit (`Cmd/Ctrl+Z`) for Reading view, PDF export, GitHub, and Notion compatibility. You can also run **Escape Non-Math `$` in Selection** for quick partial escapes.
 - **Per-note quick toggle & status bar menu**: Click the bottom status bar indicator (or mobile editor header button) to toggle between **On** and your preferred off mode, or **right-click the status bar** (or a note in the File Explorer) to see the active rule source and pick any of the four modes directly.
 - **Optional read-only Frontmatter property**: Disabled by default. When enabled in settings, reads a user-authored `math-preview` property (`on`, `off`, `tables-only`, or `inline-only`) without ever writing to frontmatter.
 - **Folder & tag rules**: Assign any mode to specific folders—via the File Explorer right-click submenu or plugin settings—and configure a tag rule mode for notes matching specified tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
@@ -65,7 +65,7 @@ When multiple rules match a note, they are applied in this order:
 
 This plugin affects **Live Preview** only. It does not modify Markdown source files, and Reading view continues to render math as usual. Source mode continues to display raw Markdown.
 
-Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false` for editor tokenization, paired with a Live Preview table-widget synchronizer for unfocused table cells. Because `hypermd` (`math: false`) is an internal integration rather than a public API, future Obsidian updates may affect its behavior.
+Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false` for editor tokenization, paired with a Live Preview widget synchronizer for unfocused table cells and Callout blocks. Because `hypermd` (`math: false`) is an internal integration rather than a public API, future Obsidian updates may affect its behavior.
 
 ## Installation
 
@@ -85,9 +85,9 @@ Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false`
 ## Usage
 
 - **Current note**: Click the status bar indicator (`Math: On` / `Math: Off`) to quick-toggle, **right-click** the status bar or File Explorer note (**Math Preview** submenu) to pick any mode, or use the Command Palette.
-- **Safe escape (manual)**: Select text containing unescaped non-math `$` characters and run **Escape Non-Math $ in Selection** from the Command Palette.
+- **Inspect & safe-escape `$` (manual)**: Run **Inspect & Safe-Escape $ in Current Note** (from the Command Palette, status bar right-click menu, or File Explorer submenu) to review all `$` tokens and selectively escape non-math `$` in one undoable step, or select text and run **Escape Non-Math $ in Selection**.
 - **Frontmatter (optional)**: Enable **Read frontmatter property (`math-preview`)** in settings, then add `math-preview: off` (or `on`, `tables-only`, `inline-only`) to a note's frontmatter.
-- **Smart Guard & custom prefixes**: Configure single-`$` multiline guard, automatic non-math `$` exceptions, custom `$` prefixes (added as removable chips), and the temporary popover under **Settings → Smart Guard**.
+- **Smart Guard & custom prefixes**: Configure single-`$` multiline guard, automatic non-math `$` exceptions, custom `$` prefixes (added as removable chips), temporary popover mode, and hover delay (`0` / `150` / `300 ms`) under **Settings → Smart Guard**.
 - **Folder & tag rules**: Right-click any folder in the File Explorer (**Math Preview** submenu) or manage tag chips, folder rules, per-note overrides, and bulk actions under **Settings → Rules & Overrides**.
 - **Vault default**: Set **Default Live Preview math mode** and UI indicators under **Settings → General**.
 
@@ -101,7 +101,7 @@ Renaming or moving notes and folders within the same vault updates stored paths 
 
 ## Development
 
-The plugin source is in `src/main.js` and `styles.css`. `esbuild.config.mjs` bundles `src/main.js` into `main.js`.
+The plugin source is organized into modules under `src/` (entry point `src/main.js`) alongside `styles.css`. `esbuild.config.mjs` bundles `src/main.js` into `main.js`.
 
 ```bash
 npm install

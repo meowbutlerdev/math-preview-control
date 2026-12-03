@@ -1,12 +1,12 @@
 {
   "name": "math-preview-control",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "Control dollar-delimited LaTeX/MathJax previews in Live Preview with 4 modes, Smart Math Guard, and note/folder/tag rules—without modifying note content.",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "test": "node scripts/test-internals.mjs",
-    "check": "node --check src/main.js && node --check esbuild.config.mjs && node scripts/check.mjs && node scripts/test-internals.mjs",
+    "check": "node --check esbuild.config.mjs && node scripts/check.mjs && node scripts/test-internals.mjs",
     "build": "npm run check && node esbuild.config.mjs production && node --check main.js"
   },
   "devDependencies": {

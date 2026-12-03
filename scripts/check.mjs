@@ -1,10 +1,12 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
-function readJson(path) {
+function readJson(filePath) {
   try {
-    return JSON.parse(fs.readFileSync(path, 'utf8'));
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
-    console.error(`Invalid or unreadable JSON: ${path}`);
+    console.error(`Invalid or unreadable JSON: ${filePath}`);
     throw error;
   }
 }
@@ -24,9 +26,25 @@ if (pkg.allowScripts?.['esbuild@0.28.2'] !== true) errors.push('The reviewed esb
 if (pkg.private !== true) errors.push('This repository is not intended for npm publishing; package.json private must remain true.');
 if (!fs.existsSync('styles.css')) errors.push('styles.css is required for Live Preview table math and status bar styling.');
 
+const srcFiles = fs.existsSync('src')
+  ? fs.readdirSync('src').filter((name) => name.endsWith('.js')).sort()
+  : [];
+if (srcFiles.length === 0) {
+  errors.push('No JavaScript source files found in src/.');
+} else {
+  for (const name of srcFiles) {
+    const fullPath = path.join('src', name);
+    try {
+      execFileSync(process.execPath, ['--check', fullPath], { stdio: 'pipe' });
+    } catch (error) {
+      errors.push(`Syntax check failed for ${fullPath}: ${error.stderr?.toString() || error.message}`);
+    }
+  }
+}
+
 if (errors.length) {
   for (const error of errors) console.error(`✖ ${error}`);
   process.exitCode = 1;
 } else {
-  console.log(`Project metadata checks passed for ${manifest.id}@${manifest.version}.`);
+  console.log(`Project metadata & syntax checks passed for ${manifest.id}@${manifest.version} (${srcFiles.length} src modules).`);
 }
