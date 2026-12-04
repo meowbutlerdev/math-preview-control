@@ -1,7 +1,7 @@
 {
   "id": "math-preview-control",
   "name": "Math Preview Control",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "minAppVersion": "1.6.2",
   "description": "Control dollar-delimited LaTeX/MathJax previews in Live Preview with 4 modes, Smart Math Guard, and note/folder/tag rules—without modifying note content.",
   "author": "meowbutlerdev",

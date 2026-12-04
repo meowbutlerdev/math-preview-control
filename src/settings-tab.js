@@ -1,6 +1,10 @@
 const { PluginSettingTab, Setting, Notice } = require('obsidian');
 
-const { HEADER_VISIBILITY_OPTIONS, POPOVER_MODES } = require('./constants');
+const {
+  HEADER_VISIBILITY_OPTIONS,
+  POPOVER_MODES,
+  GUARD_HINT_CHIP_MODES,
+} = require('./constants');
 const {
   normalizeVaultPath,
   parseTagList,
@@ -271,6 +275,111 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
             }
           });
       });
+
+    // One-click non-math $ preset packs (native setting card with nested toggles).
+    const presetSetting = new Setting(containerEl)
+      .setName(this.plugin.t('presetPacksName'))
+      .setDesc(this.plugin.t('presetPacksDesc'));
+    presetSetting.settingEl.addClass('mpc-setting-card');
+
+    const presetSublist = presetSetting.settingEl.createDiv({
+      cls: 'mpc-card-sublist mpc-preset-sublist',
+    });
+    const presetDefs = [
+      { key: 'currency', nameKey: 'presetCurrencyName', descKey: 'presetCurrencyDesc' },
+      { key: 'localization', nameKey: 'presetLocalizationName', descKey: 'presetLocalizationDesc' },
+      { key: 'shell', nameKey: 'presetShellName', descKey: 'presetShellDesc' },
+      { key: 'phpPerl', nameKey: 'presetPhpPerlName', descKey: 'presetPhpPerlDesc' },
+      { key: 'frontend', nameKey: 'presetFrontendName', descKey: 'presetFrontendDesc' },
+    ];
+
+    for (const def of presetDefs) {
+      new Setting(presetSublist)
+        .setName(this.plugin.t(def.nameKey))
+        .setDesc(this.plugin.t(def.descKey))
+        .addToggle((toggle) => {
+          toggle
+            .setValue(Boolean(this.plugin.settings.patternPresets?.[def.key]))
+            .onChange(async (value) => {
+              const previous = Boolean(this.plugin.settings.patternPresets?.[def.key]);
+              this.plugin.settings.patternPresets = {
+                ...this.plugin.settings.patternPresets,
+                [def.key]: value,
+              };
+              try {
+                await this.plugin.persistData();
+                this.plugin.refreshAllEditors();
+              } catch (error) {
+                this.plugin.settings.patternPresets = {
+                  ...this.plugin.settings.patternPresets,
+                  [def.key]: previous,
+                };
+                toggle.setValue(previous);
+                console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+                new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+              }
+            });
+        });
+    }
+
+    const guardHintsSetting = new Setting(containerEl)
+      .setName(this.plugin.t('showSmartGuardHintsName'))
+      .setDesc(this.plugin.t('showSmartGuardHintsDesc'))
+      .addToggle((toggle) => {
+        toggle
+          .setValue(Boolean(this.plugin.settings.showSmartGuardHints))
+          .onChange(async (value) => {
+            const previous = Boolean(this.plugin.settings.showSmartGuardHints);
+            this.plugin.settings.showSmartGuardHints = value;
+            try {
+              await this.plugin.persistData();
+              this.plugin.hideAllPopovers();
+              this.plugin.refreshAllEditors();
+              this.display();
+            } catch (error) {
+              this.plugin.settings.showSmartGuardHints = previous;
+              toggle.setValue(previous);
+              console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+              new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+            }
+          });
+      });
+
+    if (this.plugin.settings.showSmartGuardHints) {
+      guardHintsSetting.settingEl.addClass('mpc-setting-card');
+      const chipSublist = guardHintsSetting.settingEl.createDiv({
+        cls: 'mpc-card-sublist mpc-preset-sublist',
+      });
+      new Setting(chipSublist)
+        .setName(this.plugin.t('guardHintChipModeName'))
+        .setDesc(this.plugin.t('guardHintChipModeDesc'))
+        .addDropdown((dropdown) => {
+          dropdown
+            .addOption('mobile', this.plugin.t('guardHintChipMobile'))
+            .addOption('always', this.plugin.t('guardHintChipAlways'))
+            .addOption('off', this.plugin.t('guardHintChipOff'))
+            .setValue(
+              GUARD_HINT_CHIP_MODES.has(this.plugin.settings.guardHintChipMode)
+                ? this.plugin.settings.guardHintChipMode
+                : 'mobile',
+            )
+            .onChange(async (value) => {
+              const previous = this.plugin.settings.guardHintChipMode;
+              this.plugin.settings.guardHintChipMode = GUARD_HINT_CHIP_MODES.has(value)
+                ? value
+                : 'mobile';
+              try {
+                await this.plugin.persistData();
+                this.plugin.hideAllPopovers();
+              } catch (error) {
+                this.plugin.settings.guardHintChipMode = previous;
+                dropdown.setValue(previous);
+                console.error(`[Math Preview Control] ${this.plugin.t('consoleSettings')}`, error);
+                new Notice(`Math Preview Control: ${this.plugin.t('noticeSaveError')}`);
+              }
+            });
+        });
+    }
 
     // Custom non-math $ prefixes (native setting card with inline chip list).
     let pendingPrefixInput = '';

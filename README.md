@@ -1,6 +1,15 @@
+<div align="center">
+
 # Math Preview Control
 
-한국어 안내는 [여기](./README.ko.md)에서 볼 수 있습니다.
+**English** · [한국어](./README.ko.md)
+
+[![Obsidian Downloads](https://img.shields.io/badge/dynamic/json?style=for-the-badge&logo=obsidian&logoColor=white&color=483699&label=OBSIDIAN%20DOWNLOADS&query=%24%5B%22math-preview-control%22%5D.downloads&url=https%3A%2F%2Fraw.githubusercontent.com%2Fobsidianmd%2Fobsidian-releases%2Fmaster%2Fcommunity-plugin-stats.json)](https://obsidian.md/plugins?id=math-preview-control)
+
+</div>
+
+> **Thank you for using Math Preview Control.**  
+> Every download and piece of feedback helps keep this plugin improving.
 
 Disable or control dollar-delimited LaTeX (MathJax) previews (`$...$` and `$$...$$`) in **Live Preview** by note, folder, tag, or vault default without modifying your Markdown files or frontmatter.
 
@@ -40,8 +49,9 @@ Even when Math Preview is turned off, hover over or place the cursor inside any 
 ## Features
 
 - **Four Live Preview math modes**: Choose between **On** (default rendering), **Off** (disable all), **Tables only** (disable math only inside Live Preview Markdown tables), and **Inline only** (disable inline `$...$` while keeping `$$...$$` display math blocks—including inside Callouts and blockquotes—rendered).
-- **Smart Math Guard**: Even when Math Preview is **On**, prevents single-`$` multiline bleed (so unclosed `$` never merges list items or breaks tables) and automatically skips common non-math `$` patterns such as currency (`$19/mo`, `$19.99`, `$5 ~ $10`, `US$100`, `HK$50`, `S$20`), format specifiers (`%1$@`, `%2$u`), shell/script variables (`$HOME`, `${VAR}`, `$env:PATH`, `$this->prop`), and regex capture groups (`$1`, `$2`). You can also add **custom non-math `$` prefixes** (such as `$emit`, `$props`, `$state`, `$.`) in settings.
+- **Smart Math Guard & One-Click Preset Packs**: Even when Math Preview is **On**, prevents single-`$` multiline bleed (so unclosed `$` never merges list items or breaks tables) and lets you toggle 5 built-in non-math `$` preset packs (**Currency**, **Localization**, **Shell & infra**, **PHP & Perl**, and **Web frontend: Vue · Svelte · jQuery**) plus **custom non-math `$` prefixes** (`$emit`, `$props`, `$state`, `$.`). Enable optional **inline Smart Guard hints** to underline protected `$` tokens with a hover reason tooltip right inside Live Preview, along with a configurable **cursor reason floating chip** (`Mobile only` / `Always` / `Off`) for touch devices.
 - **Hover / Cursor temporary math popover**: While Math Preview is disabled (`Off`, `Tables only`, or `Inline only`), hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover—with configurable hover delay (`0` / `150` / `300 ms`), **Copy LaTeX**, one-click **Ignore `$prefix`** for false positives, inline **LaTeX syntax error hints**, and mobile keyboard/selection-toolbar collision avoidance.
+- **Safe Copy for External Sharing (zero note modification)**: Run **Copy Selection / Current Note with Safe-Escaped `$`** (from the Command Palette or note menu) to copy Markdown with non-math `$` escaped to `\$` for GitHub, Notion, or Slack—without ever modifying your Obsidian note.
 - **Integrated note `$` audit & safe escape (manual)**: Run **Inspect & Safe-Escape `$` in Current Note** (from the Command Palette, status bar right-click menu, or File Explorer submenu) to inspect every unescaped `$` with line numbers and classification reasons, jump to any line, and selectively escape non-math `$` characters to `\$` in a single undoable edit (`Cmd/Ctrl+Z`) for Reading view, PDF export, GitHub, and Notion compatibility. You can also run **Escape Non-Math `$` in Selection** for quick partial escapes.
 - **Per-note quick toggle & status bar menu**: Click the bottom status bar indicator (or mobile editor header button) to toggle between **On** and your preferred off mode, or **right-click the status bar** (or a note in the File Explorer) to see the active rule source and pick any of the four modes directly.
 - **Optional read-only Frontmatter property**: Disabled by default. When enabled in settings, reads a user-authored `math-preview` property (`on`, `off`, `tables-only`, or `inline-only`) without ever writing to frontmatter.
@@ -85,9 +95,9 @@ Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false`
 ## Usage
 
 - **Current note**: Click the status bar indicator (`Math: On` / `Math: Off`) to quick-toggle, **right-click** the status bar or File Explorer note (**Math Preview** submenu) to pick any mode, or use the Command Palette.
-- **Inspect & safe-escape `$` (manual)**: Run **Inspect & Safe-Escape $ in Current Note** (from the Command Palette, status bar right-click menu, or File Explorer submenu) to review all `$` tokens and selectively escape non-math `$` in one undoable step, or select text and run **Escape Non-Math $ in Selection**.
+- **Safe copy & safe escape (manual)**: Run **Copy Selection / Current Note with Safe-Escaped $** to paste clean Markdown into GitHub, Notion, or Slack without modifying your note, or run **Inspect & Safe-Escape $ in Current Note** / **Escape Non-Math $ in Selection** to review and escape non-math `$` in one undoable step.
 - **Frontmatter (optional)**: Enable **Read frontmatter property (`math-preview`)** in settings, then add `math-preview: off` (or `on`, `tables-only`, `inline-only`) to a note's frontmatter.
-- **Smart Guard & custom prefixes**: Configure single-`$` multiline guard, automatic non-math `$` exceptions, custom `$` prefixes (added as removable chips), temporary popover mode, and hover delay (`0` / `150` / `300 ms`) under **Settings → Smart Guard**.
+- **Smart Guard, preset packs & visual hints**: Toggle single-`$` multiline guard, one-click non-math `$` preset packs, inline Smart Guard hints and cursor floating chip (`Mobile only` / `Always` / `Off`), custom `$` prefixes, temporary popover mode, and hover delay (`0` / `150` / `300 ms`) under **Settings → Smart Guard**.
 - **Folder & tag rules**: Right-click any folder in the File Explorer (**Math Preview** submenu) or manage tag chips, folder rules, per-note overrides, and bulk actions under **Settings → Rules & Overrides**.
 - **Vault default**: Set **Default Live Preview math mode** and UI indicators under **Settings → General**.
 

@@ -1,0 +1,74 @@
+name: Bug Report
+description: Report a bug, rendering issue, or false-positive $ pattern in Math Preview Control
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill in the details below so we can reproduce and fix it quickly. (English or Korean is welcome.)
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug or unexpected behavior.
+      placeholder: e.g., Math inside a Callout still renders when Math Preview is set to Off.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Markdown example
+      description: Paste a short Markdown snippet that reproduces the issue (wrapped in a code block if possible).
+      placeholder: |
+        ```markdown
+        | Item | Price |
+        | --- | --- |
+        | Plan | $19/mo |
+        ```
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Active Math Preview mode
+      options:
+        - On (default rendering)
+        - Off (disable all)
+        - Tables only
+        - Inline only
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Desktop (macOS)
+        - Desktop (Windows)
+        - Desktop (Linux)
+        - Mobile (iOS / iPadOS)
+        - Mobile (Android)
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin & Obsidian version
+      placeholder: e.g., Plugin 1.5.0 / Obsidian 1.8.x
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or additional context (optional)
+      description: Add screenshots, Smart Math Guard settings, or custom $ prefixes if relevant.
+    validations:
+      required: false

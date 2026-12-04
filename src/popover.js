@@ -1,5 +1,6 @@
 const { Notice, Platform, renderMath, finishRenderMath, setIcon } = require('obsidian');
 
+const { getEffectiveCustomPatterns } = require('./utils');
 const { ensureMathJaxLoaded } = require('./widgets');
 const { detectLatexSyntaxError, extractCustomPrefixCandidate } = require('./scanner');
 
@@ -164,10 +165,11 @@ class MathPreviewPopover {
 
     // Offer one-click custom prefix ignore when an inline match looks like a non-math $token.
     if (!display && this.plugin.settings?.smartPatternFilter) {
-      const candidate = extractCustomPrefixCandidate(
-        tex,
+      const effectivePatterns = getEffectiveCustomPatterns(
         this.plugin.settings.customIgnorePatterns || [],
+        this.plugin.settings.patternPresets,
       );
+      const candidate = extractCustomPrefixCandidate(tex, effectivePatterns);
       if (candidate) {
         const ignoreBtn = document.createElement('button');
         ignoreBtn.type = 'button';
@@ -337,6 +339,117 @@ class MathPreviewPopover {
   }
 }
 
+class GuardHintChip {
+  constructor() {
+    this.el = null;
+    this.currentText = '';
+    this.lastAnchorRect = null;
+    this.onViewportChange = this.handleViewportChange.bind(this);
+  }
+
+  ensureElement() {
+    if (this.el && this.el.isConnected) return this.el;
+    if (typeof document === 'undefined' || !document.body) return null;
+
+    this.el = document.createElement('div');
+    this.el.className = 'mpc-guard-hint-chip is-hidden';
+    document.body.appendChild(this.el);
+
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this.onViewportChange);
+      window.visualViewport.addEventListener('scroll', this.onViewportChange);
+    }
+
+    return this.el;
+  }
+
+  isVisible() {
+    return Boolean(this.el && this.el.isConnected && !this.el.classList.contains('is-hidden'));
+  }
+
+  show(text, anchorRect) {
+    if (!text || !anchorRect) {
+      this.hide();
+      return;
+    }
+    const el = this.ensureElement();
+    if (!el) return;
+
+    this.lastAnchorRect = anchorRect;
+    if (this.currentText !== text) {
+      this.currentText = text;
+      el.textContent = text;
+    }
+
+    el.classList.remove('is-hidden');
+    this.positionNear(anchorRect);
+  }
+
+  handleViewportChange() {
+    if (!this.isVisible() || !this.lastAnchorRect) return;
+    this.positionNear(this.lastAnchorRect);
+  }
+
+  positionNear(rect) {
+    if (!this.el || typeof window === 'undefined' || !rect) return;
+    const margin = 10;
+    const chipRect = this.el.getBoundingClientRect();
+
+    const vv = window.visualViewport;
+    const vpLeft = vv ? vv.offsetLeft : 0;
+    const vpTop = vv ? vv.offsetTop : 0;
+    const vpWidth = vv ? vv.width : (window.innerWidth || 1024);
+    const vpHeight = vv ? vv.height : (window.innerHeight || 768);
+    const vpRight = vpLeft + vpWidth;
+    const vpBottom = vpTop + vpHeight;
+
+    let left = rect.left;
+    if (left + chipRect.width > vpRight - margin) {
+      left = Math.max(vpLeft + margin, vpRight - chipRect.width - margin);
+    }
+    left = Math.max(vpLeft + margin, left);
+
+    const verticalGap = Platform?.isMobile ? 10 : 6;
+    let top = rect.top - chipRect.height - verticalGap;
+    if (top < vpTop + margin) {
+      const belowTop = rect.bottom + verticalGap;
+      if (belowTop + chipRect.height <= vpBottom - margin) {
+        top = belowTop;
+      } else {
+        top = Math.max(vpTop + margin, vpBottom - chipRect.height - margin);
+      }
+    }
+    if (top + chipRect.height > vpBottom - margin) {
+      top = Math.max(vpTop + margin, vpBottom - chipRect.height - margin);
+    }
+
+    this.el.style.left = `${Math.round(left)}px`;
+    this.el.style.top = `${Math.round(top)}px`;
+  }
+
+  hide() {
+    this.currentText = '';
+    this.lastAnchorRect = null;
+    if (this.el) {
+      this.el.classList.add('is-hidden');
+    }
+  }
+
+  destroy() {
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this.onViewportChange);
+      window.visualViewport.removeEventListener('scroll', this.onViewportChange);
+    }
+    this.currentText = '';
+    this.lastAnchorRect = null;
+    if (this.el) {
+      this.el.remove();
+      this.el = null;
+    }
+  }
+}
+
 module.exports = {
   MathPreviewPopover,
+  GuardHintChip,
 };

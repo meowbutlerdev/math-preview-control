@@ -16,6 +16,8 @@ const { ViewPlugin } = require('@codemirror/view');
 const {
   HEADER_VISIBILITY_OPTIONS,
   POPOVER_MODES,
+  GUARD_HINT_CHIP_MODES,
+  DEFAULT_PATTERN_PRESETS,
   DEFAULT_SETTINGS,
 } = require('./constants');
 const { STRINGS, interpolate, detectObsidianLanguage } = require('./i18n');
@@ -26,6 +28,8 @@ const {
   parseTagList,
   parseCustomIgnorePatterns,
   normalizeHoverDelay,
+  normalizePatternPresets,
+  getEffectiveCustomPatterns,
   getAncestorFolderPaths,
   isValidMode,
   isValidOffMode,
@@ -48,6 +52,8 @@ const {
   findInlineMathInLine,
   findDisplayMathBlocks,
   stripBlockquotePrefix,
+  findGuardedNonMathHints,
+  findGuardedNonMathHintAtPosition,
   findMathAtPosition,
   escapeNonMathDollarsInSelection,
   inspectNoteDollars,
@@ -57,6 +63,7 @@ const {
   classifyNonMathDollarReason,
   parseRawMathString,
   isFormatSpecifierDollar,
+  isPhpPerlVariableDollar,
   isShellVariableDollar,
   isPrefixedCurrencyDollar,
   isCustomIgnoredDollar,
@@ -66,11 +73,12 @@ const {
 const {
   ensureMathJaxLoaded,
   createMathPreviewField,
+  createSmartGuardHintsField,
   blockMathPreviewField,
   guardedMathPreviewFieldSmart,
   guardedMathPreviewFieldBasic,
 } = require('./widgets');
-const { MathPreviewPopover } = require('./popover');
+const { MathPreviewPopover, GuardHintChip } = require('./popover');
 const {
   BulkApplyConfirmationModal,
   FolderRuleConflictModal,
@@ -87,12 +95,15 @@ class MathPreviewControlPlugin extends Plugin {
     this.statusBarEl = null;
     this.settingTab = null;
     this.smartFieldCache = new Map();
+    this.guardHintFieldCache = new Map();
     this.lastSerializedSnapshot = '';
     this.lastKnownDataStatKey = '';
     this.isSyncingFromDisk = false;
     this.lastDiskSyncCheckAt = 0;
     this.popover = new MathPreviewPopover(this);
     this.popoverOwner = null;
+    this.guardHintChip = new GuardHintChip();
+    this.guardHintChipOwner = null;
 
     await this.loadSettings();
     void ensureMathJaxLoaded();
@@ -126,9 +137,37 @@ class MathPreviewControlPlugin extends Plugin {
       this.popover = null;
     }
     this.popoverOwner = null;
+    if (this.guardHintChip) {
+      this.guardHintChip.destroy();
+      this.guardHintChip = null;
+    }
+    this.guardHintChipOwner = null;
     this.settingTab = null;
     this.smartFieldCache?.clear();
+    this.guardHintFieldCache?.clear();
     this.removeAllHeaderButtons();
+  }
+
+  getActivePatternPresets() {
+    if (!this.settings?.smartPatternFilter) {
+      return { currency: false, localization: false, shell: false, phpPerl: false, frontend: false };
+    }
+    return normalizePatternPresets(this.settings?.patternPresets);
+  }
+
+  getPresetCacheKey(presets) {
+    const p = normalizePatternPresets(presets);
+    return `${p.currency ? 1 : 0}${p.localization ? 1 : 0}${p.shell ? 1 : 0}${p.phpPerl ? 1 : 0}${p.frontend ? 1 : 0}`;
+  }
+
+  formatGuardHintTooltip(reason) {
+    let labelKey = 'auditReasonUnmatched';
+    if (reason === 'format-specifier') labelKey = 'auditReasonFormat';
+    else if (reason === 'prefixed-currency') labelKey = 'auditReasonPrefixedCurrency';
+    else if (reason === 'currency') labelKey = 'auditReasonCurrency';
+    else if (reason === 'shell-variable') labelKey = 'auditReasonShell';
+    else if (reason === 'custom-prefix') labelKey = 'auditReasonCustom';
+    return this.t('guardHintTooltip', { reason: this.t(labelKey) });
   }
 
   getGuardedMathField(smartFilter) {
@@ -136,14 +175,40 @@ class MathPreviewControlPlugin extends Plugin {
     const customPatterns = Array.isArray(this.settings?.customIgnorePatterns)
       ? this.settings.customIgnorePatterns
       : [];
-    if (customPatterns.length === 0) return guardedMathPreviewFieldSmart;
-    const cacheKey = customPatterns.join('\0');
+    const presets = normalizePatternPresets(this.settings?.patternPresets);
+    const presetKey = this.getPresetCacheKey(presets);
+    const defaultKey = this.getPresetCacheKey(DEFAULT_PATTERN_PRESETS);
+    if (customPatterns.length === 0 && presetKey === defaultKey) {
+      return guardedMathPreviewFieldSmart;
+    }
+    const cacheKey = `${presetKey}:${customPatterns.join('\0')}`;
     if (!this.smartFieldCache) this.smartFieldCache = new Map();
     let field = this.smartFieldCache.get(cacheKey);
     if (!field) {
-      field = createMathPreviewField(true, true, [...customPatterns]);
-      if (this.smartFieldCache.size > 12) this.smartFieldCache.clear();
+      field = createMathPreviewField(true, true, [...customPatterns], presets);
+      if (this.smartFieldCache.size > 16) this.smartFieldCache.clear();
       this.smartFieldCache.set(cacheKey, field);
+    }
+    return field;
+  }
+
+  getSmartGuardHintsField() {
+    const customPatterns = Array.isArray(this.settings?.customIgnorePatterns)
+      ? this.settings.customIgnorePatterns
+      : [];
+    const presets = normalizePatternPresets(this.settings?.patternPresets);
+    const lang = this.getResolvedLanguage();
+    const cacheKey = `${lang}:${this.getPresetCacheKey(presets)}:${customPatterns.join('\0')}`;
+    if (!this.guardHintFieldCache) this.guardHintFieldCache = new Map();
+    let field = this.guardHintFieldCache.get(cacheKey);
+    if (!field) {
+      field = createSmartGuardHintsField(
+        [...customPatterns],
+        presets,
+        (reason) => this.formatGuardHintTooltip(reason),
+      );
+      if (this.guardHintFieldCache.size > 16) this.guardHintFieldCache.clear();
+      this.guardHintFieldCache.set(cacheKey, field);
     }
     return field;
   }
@@ -241,6 +306,17 @@ class MathPreviewControlPlugin extends Plugin {
         ? raw.smartPatternFilter
         : DEFAULT_SETTINGS.smartPatternFilter;
 
+    const patternPresets = normalizePatternPresets(raw.patternPresets);
+
+    const showSmartGuardHints =
+      typeof raw.showSmartGuardHints === 'boolean'
+        ? raw.showSmartGuardHints
+        : DEFAULT_SETTINGS.showSmartGuardHints;
+
+    const guardHintChipMode = GUARD_HINT_CHIP_MODES.has(raw.guardHintChipMode)
+      ? raw.guardHintChipMode
+      : DEFAULT_SETTINGS.guardHintChipMode;
+
     const customIgnorePatterns = parseCustomIgnorePatterns(raw.customIgnorePatterns);
 
     const hoverPreviewMode = POPOVER_MODES.has(raw.hoverPreviewMode)
@@ -302,6 +378,9 @@ class MathPreviewControlPlugin extends Plugin {
       headerButtonVisibility,
       guardSingleLineMath,
       smartPatternFilter,
+      patternPresets,
+      showSmartGuardHints,
+      guardHintChipMode,
       customIgnorePatterns,
       hoverPreviewMode,
       hoverPreviewDelay,
@@ -332,6 +411,11 @@ class MathPreviewControlPlugin extends Plugin {
       headerButtonVisibility: settingsObj.headerButtonVisibility,
       guardSingleLineMath: settingsObj.guardSingleLineMath,
       smartPatternFilter: settingsObj.smartPatternFilter,
+      patternPresets: normalizePatternPresets(settingsObj.patternPresets),
+      showSmartGuardHints: Boolean(settingsObj.showSmartGuardHints),
+      guardHintChipMode: GUARD_HINT_CHIP_MODES.has(settingsObj.guardHintChipMode)
+        ? settingsObj.guardHintChipMode
+        : DEFAULT_SETTINGS.guardHintChipMode,
       customIgnorePatterns: [...settingsObj.customIgnorePatterns].sort(),
       hoverPreviewMode: settingsObj.hoverPreviewMode,
       hoverPreviewDelay: normalizeHoverDelay(settingsObj.hoverPreviewDelay),
@@ -597,6 +681,34 @@ class MathPreviewControlPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'copy-selection-with-safe-escaped-dollars',
+      name: this.t('commandSafeCopySelection'),
+      editorCheckCallback: (checking, editor) => {
+        if (!editor || typeof editor.somethingSelected !== 'function' || !editor.somethingSelected()) {
+          return false;
+        }
+        if (checking) return true;
+        void this.safeCopyWithEscapedDollars(editor, true);
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'copy-note-with-safe-escaped-dollars',
+      name: this.t('commandSafeCopyNote'),
+      editorCheckCallback: (checking, editor, view) => {
+        const file = view?.file || this.app.workspace.getActiveFile();
+        const available = Boolean(
+          editor && file instanceof TFile && file.extension.toLowerCase() === 'md',
+        );
+        if (!available) return false;
+        if (checking) return true;
+        void this.safeCopyWithEscapedDollars(editor, false);
+        return true;
+      },
+    });
+
+    this.addCommand({
       id: 'disable-math-preview-for-all-notes',
       name: this.t('commandDisableAll'),
       callback: () => new BulkApplyConfirmationModal(this.app, this, true).open(),
@@ -618,11 +730,13 @@ class MathPreviewControlPlugin extends Plugin {
     const customPatterns = this.settings.smartPatternFilter
       ? this.settings.customIgnorePatterns
       : [];
+    const presets = this.getActivePatternPresets();
     const { text, count } = escapeNonMathDollarsInSelection(
       fullText,
       selFrom,
       selTo,
       customPatterns,
+      presets,
     );
 
     if (count === 0) {
@@ -632,6 +746,46 @@ class MathPreviewControlPlugin extends Plugin {
 
     editor.replaceRange(text, fromPos, toPos);
     new Notice(this.t('noticeEscapedDollars', { count }));
+  }
+
+  async safeCopyWithEscapedDollars(editor, selectionOnly = false) {
+    const fullText = editor.getValue();
+    let selFrom = 0;
+    let selTo = fullText.length;
+
+    if (selectionOnly && typeof editor.somethingSelected === 'function' && editor.somethingSelected()) {
+      const fromPos = editor.getCursor('from');
+      const toPos = editor.getCursor('to');
+      selFrom = editor.posToOffset(fromPos);
+      selTo = editor.posToOffset(toPos);
+    }
+
+    const customPatterns = this.settings.smartPatternFilter
+      ? this.settings.customIgnorePatterns
+      : [];
+    const presets = this.getActivePatternPresets();
+    const { text, count } = escapeNonMathDollarsInSelection(
+      fullText,
+      selFrom,
+      selTo,
+      customPatterns,
+      presets,
+    );
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      if (count > 0) {
+        new Notice(this.t('noticeSafeCopyDone', { count }));
+      } else {
+        new Notice(this.t('noticeSafeCopyNone'));
+      }
+    } catch (_error) {
+      new Notice(this.t('noticeCopyFailed'));
+    }
   }
 
   populateNoteMathMenu(targetMenu, file, prefix = '') {
@@ -688,6 +842,14 @@ class MathPreviewControlPlugin extends Plugin {
           .setIcon('search-check')
           .onClick(() => {
             this.openNoteDollarAuditModal(file, editor);
+          });
+      });
+      targetMenu.addItem((subItem) => {
+        subItem
+          .setTitle(`${prefix}${this.t('menuSafeCopyNote')}`)
+          .setIcon('copy')
+          .onClick(() => {
+            void this.safeCopyWithEscapedDollars(editor, false);
           });
       });
     }
@@ -948,6 +1110,14 @@ class MathPreviewControlPlugin extends Plugin {
     this.syncHeaderButtons();
   }
 
+  shouldShowGuardHintChip() {
+    if (!this.settings?.smartPatternFilter || !this.settings?.showSmartGuardHints) return false;
+    const mode = this.settings.guardHintChipMode;
+    if (mode === 'off') return false;
+    if (mode === 'always') return true;
+    return Boolean(Platform?.isMobile);
+  }
+
   hideAllPopovers() {
     for (const controller of this.controllers) {
       controller.clearHoverDelayTimer();
@@ -955,6 +1125,8 @@ class MathPreviewControlPlugin extends Plugin {
     }
     this.popoverOwner = null;
     if (this.popover) this.popover.hide(true);
+    this.guardHintChipOwner = null;
+    if (this.guardHintChip) this.guardHintChip.hide();
   }
 
   registerVaultEvents() {
@@ -1333,6 +1505,7 @@ class MathPreviewControlPlugin extends Plugin {
   registerPerEditorExtension({ noMathExtension, tableNoMathExtension }) {
     const mathCompartment = new Compartment();
     const widgetCompartment = new Compartment();
+    const hintCompartment = new Compartment();
     const plugin = this;
 
     const controllerExtension = ViewPlugin.fromClass(
@@ -1403,11 +1576,12 @@ class MathPreviewControlPlugin extends Plugin {
           const customPatterns = plugin.settings.smartPatternFilter
             ? plugin.settings.customIgnorePatterns
             : [];
+          const presets = plugin.getActivePatternPresets();
           if (isNested) {
-            return { allowBlock: true, allowInline: true, useSmartFilter: true, customPatterns };
+            return { allowBlock: true, allowInline: true, useSmartFilter: true, customPatterns, presets };
           }
           if (this.appliedMode === 'disabled') {
-            return { allowBlock: true, allowInline: true, useSmartFilter: true, customPatterns };
+            return { allowBlock: true, allowInline: true, useSmartFilter: true, customPatterns, presets };
           }
           if (this.appliedMode === 'inline-only') {
             return {
@@ -1415,6 +1589,7 @@ class MathPreviewControlPlugin extends Plugin {
               allowInline: true,
               useSmartFilter: true,
               customPatterns,
+              presets,
             };
           }
           return null;
@@ -1473,6 +1648,13 @@ class MathPreviewControlPlugin extends Plugin {
           }, delay);
         }
 
+        hideGuardHintChip(force = false) {
+          if (force || plugin.guardHintChipOwner === this) {
+            plugin.guardHintChipOwner = null;
+            if (plugin.guardHintChip) plugin.guardHintChip.hide();
+          }
+        }
+
         hidePopover(force = false) {
           this.clearHoverDelayTimer();
           this.isHoveringMath = false;
@@ -1498,15 +1680,17 @@ class MathPreviewControlPlugin extends Plugin {
 
         handleScroll() {
           this.hidePopover(true);
+          this.hideGuardHintChip(true);
         }
 
         handleFocus() {
-          if (this.isCursorPopoverEnabled()) {
+          if (this.isCursorPopoverEnabled() || plugin.shouldShowGuardHintChip()) {
             this.scheduleCursorPopover();
           }
         }
 
         handleBlur() {
+          this.hideGuardHintChip(false);
           if (!this.isHoveringMath) {
             this.hidePopover(false);
           }
@@ -1616,7 +1800,65 @@ class MathPreviewControlPlugin extends Plugin {
           }
         }
 
+        updateGuardHintChip() {
+          if (
+            this.destroyed ||
+            !plugin.guardHintChip ||
+            !plugin.shouldShowGuardHintChip() ||
+            !isInLivePreview(this.view) ||
+            isNestedTableCellEditor(this.view) ||
+            (this.appliedMode !== 'enabled' && this.appliedMode !== 'tables-only')
+          ) {
+            this.hideGuardHintChip(false);
+            return;
+          }
+
+          const mainSel = this.view.state.selection.main;
+          if (mainSel.from !== mainSel.to) {
+            this.hideGuardHintChip(false);
+            return;
+          }
+
+          const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+          if (activeEl?.closest?.('.cm-table-widget .cm-editor')) {
+            return;
+          }
+
+          const hasFocus =
+            this.view.hasFocus ||
+            Boolean(activeEl && this.view.dom && this.view.dom.contains(activeEl));
+          if (!hasFocus) {
+            this.hideGuardHintChip(false);
+            return;
+          }
+
+          const customPatterns = plugin.settings.smartPatternFilter
+            ? plugin.settings.customIgnorePatterns
+            : [];
+          const presets = plugin.getActivePatternPresets();
+          const hint = findGuardedNonMathHintAtPosition(
+            this.view.state.doc,
+            mainSel.head,
+            customPatterns,
+            presets,
+          );
+          if (!hint) {
+            this.hideGuardHintChip(false);
+            return;
+          }
+
+          const rect = this.computeAnchorRect(hint, mainSel.head);
+          if (rect) {
+            plugin.guardHintChipOwner = this;
+            plugin.guardHintChip.show(plugin.formatGuardHintTooltip(hint.reason), rect);
+          } else {
+            this.hideGuardHintChip(false);
+          }
+        }
+
         updateCursorPopover() {
+          this.updateGuardHintChip();
+
           if (this.destroyed || !this.isCursorPopoverEnabled() || !isInLivePreview(this.view)) {
             if (!this.isHoveringMath) this.hidePopover(true);
             return;
@@ -1675,6 +1917,7 @@ class MathPreviewControlPlugin extends Plugin {
 
           if (oldFile?.path !== newFile?.path || oldLivePreview !== newLivePreview) {
             this.hidePopover(true);
+            this.hideGuardHintChip(true);
             this.scheduleRefresh();
             return;
           }
@@ -1782,17 +2025,23 @@ class MathPreviewControlPlugin extends Plugin {
 
               const guardSingle = Boolean(plugin.settings.guardSingleLineMath);
               const smartFilter = Boolean(plugin.settings.smartPatternFilter);
+              const showHints = Boolean(plugin.settings.showSmartGuardHints);
               const useSmartGuard = inLivePreview && (guardSingle || smartFilter);
+              const presetsKey = smartFilter
+                ? plugin.getPresetCacheKey(plugin.settings.patternPresets)
+                : '';
               const customKey = smartFilter
                 ? (plugin.settings.customIgnorePatterns || []).join('\0')
                 : '';
+              const langKey = showHints ? plugin.getResolvedLanguage() : '';
 
-              const signature = `${inLivePreview ? 'LP' : 'SRC'}:${targetMode}:${guardSingle ? 1 : 0}:${smartFilter ? 1 : 0}:${customKey}`;
+              const signature = `${inLivePreview ? 'LP' : 'SRC'}:${targetMode}:${guardSingle ? 1 : 0}:${smartFilter ? 1 : 0}:${showHints ? 1 : 0}:${langKey}:${presetsKey}:${customKey}`;
               const changed = signature !== this.appliedSignature;
               const scrollAnchor = changed && isRootEditor ? this.captureScrollAnchor() : null;
 
               if (changed) {
                 this.hidePopover(true);
+                this.hideGuardHintChip(true);
                 if (isRootEditor) {
                   this.disconnectObserver();
                   this.restoreTableWidgets();
@@ -1803,6 +2052,7 @@ class MathPreviewControlPlugin extends Plugin {
 
                 let langExtension = [];
                 let mathWidgetExtension = [];
+                let guardHintExtension = [];
 
                 if (!inLivePreview) {
                   langExtension = [];
@@ -1828,10 +2078,21 @@ class MathPreviewControlPlugin extends Plugin {
                   mathWidgetExtension = plugin.getGuardedMathField(smartFilter);
                 }
 
+                if (
+                  inLivePreview &&
+                  isRootEditor &&
+                  smartFilter &&
+                  showHints &&
+                  (targetMode === 'enabled' || targetMode === 'tables-only')
+                ) {
+                  guardHintExtension = plugin.getSmartGuardHintsField();
+                }
+
                 this.view.dispatch({
                   effects: [
                     mathCompartment.reconfigure(langExtension),
                     widgetCompartment.reconfigure(mathWidgetExtension),
+                    hintCompartment.reconfigure(guardHintExtension),
                   ],
                   scrollIntoView: false,
                 });
@@ -1852,7 +2113,7 @@ class MathPreviewControlPlugin extends Plugin {
                         this.restoreScrollAnchor(scrollAnchor);
                       });
                     }
-                    if (this.isCursorPopoverEnabled()) {
+                    if (this.isCursorPopoverEnabled() || plugin.shouldShowGuardHintChip()) {
                       this.scheduleCursorPopover();
                     }
                   });
@@ -1958,7 +2219,7 @@ class MathPreviewControlPlugin extends Plugin {
                       ? plugin.settings.customIgnorePatterns
                       : [];
                     const spanDetails = mdCell
-                      ? extractMathSpanDetailsFromCell(mdCell, customPatterns)
+                      ? extractMathSpanDetailsFromCell(mdCell, customPatterns, plugin.getActivePatternPresets())
                       : [];
 
                     mathElements.forEach((mathEl, mathIndex) => {
@@ -2099,6 +2360,7 @@ class MathPreviewControlPlugin extends Plugin {
           this.disconnectObserver();
           this.restoreTableWidgets();
           this.hidePopover(true);
+          this.hideGuardHintChip(true);
         }
 
         destroy() {
@@ -2111,6 +2373,7 @@ class MathPreviewControlPlugin extends Plugin {
     this.registerEditorExtension([
       mathCompartment.of([]),
       widgetCompartment.of([]),
+      hintCompartment.of([]),
       controllerExtension,
     ]);
   }
@@ -2323,6 +2586,8 @@ module.exports._internals = {
   findInlineMathInLine,
   findDisplayMathBlocks,
   stripBlockquotePrefix,
+  findGuardedNonMathHints,
+  findGuardedNonMathHintAtPosition,
   findMathAtPosition,
   escapeNonMathDollarsInSelection,
   inspectNoteDollars,
@@ -2333,7 +2598,10 @@ module.exports._internals = {
   parseRawMathString,
   parseFrontmatterMathMode,
   normalizeHoverDelay,
+  normalizePatternPresets,
+  getEffectiveCustomPatterns,
   isFormatSpecifierDollar,
+  isPhpPerlVariableDollar,
   isShellVariableDollar,
   isPrefixedCurrencyDollar,
   isCustomIgnoredDollar,

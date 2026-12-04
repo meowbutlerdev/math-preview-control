@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0 - 2026-12-04
+
+- Add **Safe Copy for External Sharing** commands (zero note modification):
+  - **Copy Selection with Safe-Escaped `$` (for GitHub / Notion)** and **Copy Current Note with Safe-Escaped `$` (for GitHub / Notion)** in the Command Palette, plus **Copy with safe-escaped `$` (note unchanged)** in the status bar right-click menu and File Explorer **Math Preview** submenu.
+  - Escapes only unescaped non-math `$` characters to `\$` in the copied clipboard text—skipping frontmatter, code blocks, inline code, existing `\$`, and valid LaTeX—while leaving your Obsidian note completely untouched.
+- Add **One-Click Non-Math `$` Preset Packs** under **Settings → Smart Guard**:
+  - Individually toggle 5 curated exception packs (**Currency & multi-currency**, **Localization & format specifiers**, **Shell & infra variables**, **PHP & Perl variables**, and **Web frontend: Vue · Svelte · jQuery**) without writing custom regexes.
+  - Enabled preset packs apply consistently across Live Preview, Markdown tables, hover popovers, Note `$` Audit, Safe Escape, and Safe Copy.
+- Add opt-in **Smart Guard Inline Visual Hints** under **Settings → Smart Guard**:
+  - When enabled, subtly underlines non-math `$` tokens protected by Smart Math Guard in Live Preview and displays the localized skip reason on hover.
+  - Includes a configurable **Cursor reason floating chip** sub-option (`Mobile only` default / `Always` / `Off`) that shows a compact floating chip above the virtual keyboard when the cursor enters a protected `$` token (auto-hidden during text selection or scroll).
+- Expand unit tests (`scripts/test-internals.mjs`) to cover preset pack normalization/toggling, safe copy with presets, and Smart Guard inline hint spans.
+
 ## 1.5.0 - 2026-12-03
 
 - Add the integrated **Inspect & Safe-Escape `$` in Current Note** modal (Command Palette, status bar right-click menu, and File Explorer **Math Preview** submenu):

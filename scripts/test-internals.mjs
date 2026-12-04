@@ -387,4 +387,113 @@ test('findCalloutMathNearLine extracts block and inline raw math from Live Previ
   assert.deepEqual(parsed.blocks, ['$$E = mc^2$$', '$$\nx^2 + y^2\n$$']);
 });
 
+// 8. v1.6.0 Preset Packs, Safe Copy with Presets, and Smart Guard Inline Visual Hints
+test('normalizePatternPresets and getEffectiveCustomPatterns expand enabled preset packs', () => {
+  const defaults = _internals.normalizePatternPresets({});
+  assert.deepEqual(defaults, {
+    currency: true,
+    localization: true,
+    shell: true,
+    phpPerl: true,
+    frontend: false,
+  });
+
+  const withFrontend = _internals.getEffectiveCustomPatterns([], { ...defaults, frontend: true });
+  assert.ok(withFrontend.includes('$emit'));
+  assert.ok(withFrontend.includes('$state'));
+  assert.ok(withFrontend.includes('$.'));
+  assert.ok(withFrontend.includes('$_GET'));
+
+  const withoutPhp = _internals.getEffectiveCustomPatterns([], { ...defaults, phpPerl: false });
+  assert.ok(!withoutPhp.includes('$_GET'));
+});
+
+test('toggling preset packs controls non-math filtering across inline math and safe escape/copy', () => {
+  const line = 'Use $emit/$props and $.ajax/$.get with $x^2$';
+  // Frontend preset OFF by default: $emit/$props is treated as inline math.
+  assert.equal(_internals.findInlineMathInLine(line, 0, true, [], { frontend: false }).length, 3);
+  // Frontend preset ON: only $x^2$ stays inline math, and safe escape/copy escapes all 4 framework $.
+  assert.deepEqual(
+    _internals.findInlineMathInLine(line, 0, true, [], { frontend: true }).map((m) => m.tex),
+    ['x^2'],
+  );
+  const safeCopy = _internals.escapeNonMathDollarsInSelection(
+    line,
+    0,
+    line.length,
+    [],
+    { frontend: true },
+  );
+  assert.equal(safeCopy.count, 4);
+  assert.equal(safeCopy.text, 'Use \\$emit/\\$props and \\$.ajax/\\$.get with $x^2$');
+
+  // Disabling currency preset lets currency-like spans be treated without currency skip.
+  const priceLine = 'Compare US$100/HK$ today';
+  assert.deepEqual(
+    _internals.findInlineMathInLine(priceLine, 0, true, [], { currency: true }),
+    [],
+  );
+  assert.equal(
+    _internals.findInlineMathInLine(priceLine, 0, true, [], { currency: false }).length,
+    1,
+  );
+});
+
+test('findGuardedNonMathHints returns exact spans and reasons while skipping frontmatter, code, tables, and math', () => {
+  const md = [
+    '---',
+    'budget: $100',
+    '---',
+    'Code `$HOME` and escaped \\$20 are ignored.',
+    'Cost $19/mo, US$100, %1$@, $HOME, $emit, and valid $x^2$.',
+    '| Col | Val |',
+    '| --- | --- |',
+    '| Cell | $19/mo |',
+    '```sh',
+    'echo $HOME',
+    '```',
+  ].join('\n');
+
+  const doc = makeDoc(md);
+  const blocks = _internals.findDisplayMathBlocks(doc);
+  const hints = _internals.findGuardedNonMathHints(doc, blocks, [], { frontend: true });
+
+  assert.equal(hints.length, 5);
+  assert.deepEqual(
+    hints.map((h) => [md.slice(h.from, h.to), h.reason]),
+    [
+      ['$19/mo', 'currency'],
+      ['US$100', 'prefixed-currency'],
+      ['%1$@', 'format-specifier'],
+      ['$HOME', 'shell-variable'],
+      ['$emit', 'custom-prefix'],
+    ],
+  );
+
+  // Cursor inside $19/mo and %1$@ finds the exact hint; cursor inside $x^2$ returns null.
+  const hitCurrency = _internals.findGuardedNonMathHintAtPosition(
+    doc,
+    md.indexOf('$19/mo') + 2,
+    [],
+    { frontend: true },
+  );
+  assert.equal(hitCurrency?.reason, 'currency');
+
+  const hitFormat = _internals.findGuardedNonMathHintAtPosition(
+    doc,
+    md.indexOf('%1$@') + 2,
+    [],
+    { frontend: true },
+  );
+  assert.equal(hitFormat?.reason, 'format-specifier');
+
+  const hitMath = _internals.findGuardedNonMathHintAtPosition(
+    doc,
+    md.indexOf('$x^2$') + 2,
+    [],
+    { frontend: true },
+  );
+  assert.equal(hitMath, null);
+});
+
 console.log(`All ${passed} unit tests passed.`);

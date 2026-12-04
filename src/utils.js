@@ -5,7 +5,36 @@ const {
   editorLivePreviewField,
 } = require('obsidian');
 
-const { VALID_MODES, OFF_MODES, POPOVER_DELAY_OPTIONS } = require('./constants');
+const {
+  VALID_MODES,
+  OFF_MODES,
+  POPOVER_DELAY_OPTIONS,
+  PATTERN_PRESET_KEYS,
+  DEFAULT_PATTERN_PRESETS,
+  FRONTEND_PRESET_PREFIXES,
+  PHP_PERL_PRESET_PREFIXES,
+} = require('./constants');
+
+function normalizePatternPresets(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const result = {};
+  for (const key of PATTERN_PRESET_KEYS) {
+    result[key] = typeof source[key] === 'boolean' ? source[key] : DEFAULT_PATTERN_PRESETS[key];
+  }
+  return result;
+}
+
+function getEffectiveCustomPatterns(customPatterns = [], presets = DEFAULT_PATTERN_PRESETS) {
+  const normalizedPresets = normalizePatternPresets(presets);
+  const combined = Array.isArray(customPatterns) ? [...customPatterns] : [];
+  if (normalizedPresets.frontend) {
+    combined.push(...FRONTEND_PRESET_PREFIXES);
+  }
+  if (normalizedPresets.phpPerl) {
+    combined.push(...PHP_PERL_PRESET_PREFIXES);
+  }
+  return parseCustomIgnorePatterns(combined);
+}
 
 function normalizeVaultPath(rawPath) {
   if (typeof rawPath !== 'string') return '';
@@ -144,6 +173,8 @@ module.exports = {
   parseTagList,
   parseCustomIgnorePatterns,
   normalizeHoverDelay,
+  normalizePatternPresets,
+  getEffectiveCustomPatterns,
   getAncestorFolderPaths,
   isValidMode,
   isValidOffMode,

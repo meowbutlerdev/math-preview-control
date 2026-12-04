@@ -125,7 +125,10 @@ class NoteDollarAuditModal extends Modal {
     const customPatterns = plugin.settings.smartPatternFilter
       ? plugin.settings.customIgnorePatterns
       : [];
-    this.report = inspectNoteDollars(this.snapshotText, customPatterns);
+    const presets = plugin.settings.smartPatternFilter
+      ? plugin.settings.patternPresets
+      : { currency: false, localization: false, shell: false, phpPerl: false, frontend: false };
+    this.report = inspectNoteDollars(this.snapshotText, customPatterns, presets);
     this.filter = 'all';
     this.selectedIds = new Set(
       this.report.items.filter((item) => item.escapable).map((item) => item.id),

@@ -1,4 +1,9 @@
-const { parseCustomIgnorePatterns } = require('./utils');
+const { DEFAULT_PATTERN_PRESETS } = require('./constants');
+const {
+  parseCustomIgnorePatterns,
+  normalizePatternPresets,
+  getEffectiveCustomPatterns,
+} = require('./utils');
 
 // --- Smart pattern detection & inline/block math scanning ---
 
@@ -20,15 +25,25 @@ function isFormatSpecifierDollar(text, dollarIndex) {
   return /%\d+$/.test(prefix);
 }
 
-function isShellVariableDollar(text, dollarIndex) {
+function isPhpPerlVariableDollar(text, dollarIndex) {
+  const rest = text.slice(dollarIndex);
+  // PHP object property access: $this->prop, $user->name
+  if (/^\$[a-z][A-Za-z0-9_]*->[A-Za-z_]/.test(rest)) return true;
+  // PHP array/map access with string key: $arr['key'], $config["host"]
+  if (/^\$[a-zA-Z_][A-Za-z0-9_]*\[['"][^'"\]]+['"]\]/.test(rest)) return true;
+  return false;
+}
+
+function isShellVariableDollar(text, dollarIndex, presets = DEFAULT_PATTERN_PRESETS) {
+  const p = normalizePatternPresets(presets);
+  if (p.phpPerl && isPhpPerlVariableDollar(text, dollarIndex)) return true;
+  if (!p.shell) return false;
   const rest = text.slice(dollarIndex);
   // ${VAR}, ${app.name}, or $(cmd)
   if (/^\$\{[A-Za-z_][A-Za-z0-9_.-]*\}/.test(rest)) return true;
   if (/^\$\(/.test(rest)) return true;
   // PowerShell scoped variables: $env:PATH, $global:var
   if (/^\$[A-Za-z_][A-Za-z0-9_]*:[A-Za-z0-9_]+/.test(rest)) return true;
-  // PHP object property access: $this->prop, $user->name
-  if (/^\$[a-z][A-Za-z0-9_]*->[A-Za-z_]/.test(rest)) return true;
   // Shell path variables: $home/bin, $dir/file.txt
   if (/^\$[a-z][A-Za-z0-9_]{1,}\/[A-Za-z0-9_.-]+/.test(rest)) return true;
   // $HOME, $API_KEY, $_TEMP, $_var (2+ uppercase or leading underscore followed by delimiter/end)
@@ -67,6 +82,10 @@ function isCustomIgnoredDollar(text, dollarIndex, customPatterns) {
     if (/[A-Za-z0-9_]$/.test(token)) {
       const nextChar = text[dollarIndex + token.length] || '';
       if (/[A-Za-z0-9_]/.test(nextChar)) continue;
+    } else if (token === '$.') {
+      // Require an identifier after '$.' (e.g. $.ajax) so sentence-ending '$x^2$.' stays valid math.
+      const nextChar = text[dollarIndex + token.length] || '';
+      if (!/[A-Za-z_$]/.test(nextChar)) continue;
     }
     return true;
   }
@@ -116,17 +135,34 @@ function isLikelyNonMathContent(tex) {
   return false;
 }
 
-function classifyNonMathDollarReason(lineText, dollarIndex, customPatterns = []) {
-  if (isCustomIgnoredDollar(lineText, dollarIndex, customPatterns)) return 'custom-prefix';
-  if (isFormatSpecifierDollar(lineText, dollarIndex)) return 'format-specifier';
-  if (isPrefixedCurrencyDollar(lineText, dollarIndex)) return 'prefixed-currency';
-  if (isCurrencyAmountStart(lineText, dollarIndex)) return 'currency';
-  if (isShellVariableDollar(lineText, dollarIndex)) return 'shell-variable';
+function classifyNonMathDollarReason(
+  lineText,
+  dollarIndex,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
+  const p = normalizePatternPresets(presets);
+  const effectivePatterns = getEffectiveCustomPatterns(customPatterns, p);
+  if (isCustomIgnoredDollar(lineText, dollarIndex, effectivePatterns)) return 'custom-prefix';
+  if (p.localization && isFormatSpecifierDollar(lineText, dollarIndex)) return 'format-specifier';
+  if (p.currency && isPrefixedCurrencyDollar(lineText, dollarIndex)) return 'prefixed-currency';
+  if (p.currency && isCurrencyAmountStart(lineText, dollarIndex)) return 'currency';
+  if (isShellVariableDollar(lineText, dollarIndex, p)) return 'shell-variable';
   return 'unmatched-dollar';
 }
 
-function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true, customPatterns = []) {
+function findInlineMathInLine(
+  lineText,
+  lineFrom,
+  useSmartFilter = true,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   if (typeof lineText !== 'string' || !lineText.includes('$')) return [];
+  const p = normalizePatternPresets(presets);
+  const effectivePatterns = useSmartFilter
+    ? getEffectiveCustomPatterns(customPatterns, p)
+    : [];
   const matches = [];
   let i = 0;
 
@@ -152,10 +188,10 @@ function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true, customP
 
       if (
         useSmartFilter &&
-        (isFormatSpecifierDollar(lineText, i) ||
-          isShellVariableDollar(lineText, i) ||
-          isCurrencyAmountStart(lineText, i) ||
-          isCustomIgnoredDollar(lineText, i, customPatterns))
+        ((p.localization && isFormatSpecifierDollar(lineText, i)) ||
+          isShellVariableDollar(lineText, i, p) ||
+          (p.currency && isCurrencyAmountStart(lineText, i)) ||
+          isCustomIgnoredDollar(lineText, i, effectivePatterns))
       ) {
         i += 1;
         continue;
@@ -172,9 +208,9 @@ function findInlineMathInLine(lineText, lineFrom, useSmartFilter = true, customP
             lineText[j - 1] &&
             !/\s/.test(lineText[j - 1]) &&
             !(lineText[j + 1] && /\d/.test(lineText[j + 1])) &&
-            !(useSmartFilter && isFormatSpecifierDollar(lineText, j)) &&
-            !(useSmartFilter && isPrefixedCurrencyDollar(lineText, j)) &&
-            !(useSmartFilter && isCustomIgnoredDollar(lineText, j, customPatterns))
+            !(useSmartFilter && p.localization && isFormatSpecifierDollar(lineText, j)) &&
+            !(useSmartFilter && p.currency && isPrefixedCurrencyDollar(lineText, j)) &&
+            !(useSmartFilter && isCustomIgnoredDollar(lineText, j, effectivePatterns))
           ) {
             foundClose = j;
             break;
@@ -414,7 +450,13 @@ function findTableLineNumbers(doc) {
   return tableLines;
 }
 
-function findNonTableInlineMath(doc, blockRanges, useSmartFilter, customPatterns = []) {
+function findNonTableInlineMath(
+  doc,
+  blockRanges,
+  useSmartFilter,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   const tableLines = findTableLineNumbers(doc);
   const matches = [];
   const totalLines = doc.lines;
@@ -461,7 +503,7 @@ function findNonTableInlineMath(doc, blockRanges, useSmartFilter, customPatterns
         (b) => line.from <= b.to && line.to >= b.from,
       );
       if (!insideBlock) {
-        for (const m of findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns)) {
+        for (const m of findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns, presets)) {
           matches.push(m);
         }
       }
@@ -473,6 +515,142 @@ function findNonTableInlineMath(doc, blockRanges, useSmartFilter, customPatterns
   return matches;
 }
 
+function findDollarHintSpanInLine(lineText, dollarIndex, reason) {
+  let start = dollarIndex;
+  let end = dollarIndex + 1;
+
+  if (reason === 'format-specifier') {
+    const prefix = lineText.slice(Math.max(0, dollarIndex - 12), dollarIndex);
+    const m = prefix.match(/%\d+$/);
+    if (m) start = dollarIndex - m[0].length;
+    const tail = lineText.slice(dollarIndex + 1).match(/^[A-Za-z0-9.@_-]{1,8}/);
+    if (tail) end = dollarIndex + 1 + tail[0].length;
+    return { start, end };
+  }
+
+  if (reason === 'prefixed-currency') {
+    const prefix = lineText.slice(Math.max(0, dollarIndex - 3), dollarIndex);
+    const m = prefix.match(/(?:US|CA|AU|NZ|HK|NT|TW|SG|MX|S|R|C|A|B|Z)$/);
+    if (m) start = dollarIndex - m[0].length;
+    const tail = lineText.slice(dollarIndex + 1).match(/^\d+(?:,\d{3})*(?:\.\d+)?(?:\/[A-Za-z]+|[kKmMbB])?/);
+    if (tail) end = dollarIndex + 1 + tail[0].length;
+    return { start, end };
+  }
+
+  if (reason === 'currency') {
+    const tail = lineText.slice(dollarIndex + 1).match(/^\d+(?:,\d{3})*(?:\.\d+)?(?:\/(?:mo|yr|wk|day|hr|month|year|week|hour)|[kKmMbB])?/);
+    if (tail) end = dollarIndex + 1 + tail[0].length;
+    return { start, end };
+  }
+
+  if (reason === 'shell-variable' || reason === 'custom-prefix') {
+    const tail = lineText.slice(dollarIndex + 1).match(/^(?:\{[^}\s]+\}|[A-Za-z0-9_.:/>-]{1,28})/);
+    if (tail) end = dollarIndex + 1 + tail[0].length;
+    return { start, end };
+  }
+
+  return { start, end };
+}
+
+function findGuardedNonMathHints(
+  doc,
+  blockRanges,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
+  const tableLines = findTableLineNumbers(doc);
+  const hints = [];
+  const totalLines = doc.lines;
+  let lineNo = 1;
+
+  if (totalLines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let j = 2; j <= totalLines; j += 1) {
+      if (doc.line(j).text.trim() === '---') {
+        lineNo = j + 1;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  while (lineNo <= totalLines) {
+    const line = doc.line(lineNo);
+    const trimmed = line.text.trim();
+
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        lineNo += 1;
+        continue;
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        lineNo += 1;
+        continue;
+      }
+    }
+
+    if (!inFence && !tableLines.has(lineNo) && line.text.includes('$')) {
+      const insideBlock = blockRanges.some(
+        (b) => line.from <= b.to && line.to >= b.from,
+      );
+      if (!insideBlock) {
+        const protectedRanges = findProtectedInlineRangesInLine(
+          line.text,
+          line.from,
+          customPatterns,
+          presets,
+        );
+        let lastEnd = -1;
+        for (let idx = 0; idx < line.text.length; idx += 1) {
+          if (line.text[idx] !== '$') continue;
+          if (isEscaped(line.text, idx)) continue;
+          const globalPos = line.from + idx;
+          if (protectedRanges.some((r) => globalPos >= r.from && globalPos < r.to)) continue;
+          const reason = classifyNonMathDollarReason(line.text, idx, customPatterns, presets);
+          const { start, end } = findDollarHintSpanInLine(line.text, idx, reason);
+          const from = Math.max(line.from + start, lastEnd);
+          const to = Math.max(from + 1, line.from + end);
+          if (to > from && to <= line.to) {
+            hints.push({ from, to, reason });
+            lastEnd = to;
+          }
+        }
+      }
+    }
+
+    lineNo += 1;
+  }
+
+  return hints;
+}
+
+function findGuardedNonMathHintAtPosition(
+  doc,
+  pos,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
+  if (typeof pos !== 'number' || pos < 0 || pos > doc.length) return null;
+  const blocks = findDisplayMathBlocks(doc);
+  const hints = findGuardedNonMathHints(doc, blocks, customPatterns, presets);
+  for (const hint of hints) {
+    if (pos >= hint.from && pos <= hint.to) {
+      return hint;
+    }
+  }
+  return null;
+}
+
 function findMathAtPosition(doc, pos, options = {}) {
   if (typeof pos !== 'number' || pos < 0 || pos > doc.length) return null;
   const {
@@ -480,6 +658,7 @@ function findMathAtPosition(doc, pos, options = {}) {
     allowInline = true,
     useSmartFilter = true,
     customPatterns = [],
+    presets = DEFAULT_PATTERN_PRESETS,
   } = options;
 
   if (allowBlock) {
@@ -493,7 +672,7 @@ function findMathAtPosition(doc, pos, options = {}) {
 
   if (allowInline) {
     const line = doc.lineAt(pos);
-    const inlineMatches = findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns);
+    const inlineMatches = findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns, presets);
     for (const item of inlineMatches) {
       if (pos >= item.from && pos <= item.to) {
         return item;
@@ -544,7 +723,12 @@ function buildTextLineDoc(fullText) {
   };
 }
 
-function findProtectedInlineRangesInLine(lineText, lineFrom, customPatterns = []) {
+function findProtectedInlineRangesInLine(
+  lineText,
+  lineFrom,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   const ranges = [];
   let i = 0;
 
@@ -598,14 +782,20 @@ function findProtectedInlineRangesInLine(lineText, lineFrom, customPatterns = []
   }
 
   // 3. Protect valid inline $...$ math expressions.
-  for (const m of findInlineMathInLine(lineText, lineFrom, true, customPatterns)) {
+  for (const m of findInlineMathInLine(lineText, lineFrom, true, customPatterns, presets)) {
     ranges.push({ from: m.from, to: m.to, type: 'inline-math', tex: m.tex });
   }
 
   return ranges;
 }
 
-function escapeNonMathDollarsInSelection(fullText, selFrom, selTo, customPatterns = []) {
+function escapeNonMathDollarsInSelection(
+  fullText,
+  selFrom,
+  selTo,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   if (typeof fullText !== 'string') return { text: '', count: 0 };
   const start = Math.max(0, Math.min(selFrom, fullText.length));
   const end = Math.max(start, Math.min(selTo, fullText.length));
@@ -660,7 +850,7 @@ function escapeNonMathDollarsInSelection(fullText, selFrom, selTo, customPattern
     if (line.from >= end) break;
     if (!line.text.includes('$')) continue;
 
-    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from, customPatterns);
+    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from, customPatterns, presets);
     for (const block of displayBlocks) {
       if (block.from <= line.to && block.to >= line.from) {
         protectedRanges.push({ from: block.from, to: block.to, type: 'display-math' });
@@ -712,7 +902,7 @@ function extractContextTokenAroundDollar(lineText, dollarIndex) {
   return token || '$';
 }
 
-function inspectNoteDollars(fullText, customPatterns = []) {
+function inspectNoteDollars(fullText, customPatterns = [], presets = DEFAULT_PATTERN_PRESETS) {
   if (typeof fullText !== 'string' || !fullText.includes('$')) {
     return {
       total: 0,
@@ -807,7 +997,7 @@ function inspectNoteDollars(fullText, customPatterns = []) {
       (b) => b.from <= line.to && b.to >= line.from,
     );
 
-    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from, customPatterns);
+    const protectedRanges = findProtectedInlineRangesInLine(line.text, line.from, customPatterns, presets);
     const allProtected = [
       ...protectedRanges,
       ...overlappingBlocks.map((b) => ({ from: b.from, to: b.to, type: 'block-math' })),
@@ -846,7 +1036,7 @@ function inspectNoteDollars(fullText, customPatterns = []) {
       const globalPos = line.from + idx;
       if (allProtected.some((r) => globalPos >= r.from && globalPos < r.to)) continue;
 
-      const reason = classifyNonMathDollarReason(line.text, idx, customPatterns);
+      const reason = classifyNonMathDollarReason(line.text, idx, customPatterns, presets);
       const snippet = extractContextTokenAroundDollar(line.text, idx);
       lineItems.push({
         id: 0,
@@ -1096,8 +1286,14 @@ function splitMarkdownTableRow(line) {
   return cells;
 }
 
-function extractMathSpanDetailsFromCell(cellText, customPatterns = []) {
+function extractMathSpanDetailsFromCell(
+  cellText,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   if (typeof cellText !== 'string' || !cellText.includes('$')) return [];
+  const p = normalizePatternPresets(presets);
+  const effectivePatterns = getEffectiveCustomPatterns(customPatterns, p);
 
   const spans = [];
   let i = 0;
@@ -1156,14 +1352,14 @@ function extractMathSpanDetailsFromCell(cellText, customPatterns = []) {
           const raw = cellText.slice(i, foundClose + 1);
           const tex = cellText.slice(i + 1, foundClose);
           const isFalsePositive =
-            isFormatSpecifierDollar(cellText, i) ||
-            isFormatSpecifierDollar(cellText, foundClose) ||
-            isPrefixedCurrencyDollar(cellText, i) ||
-            isPrefixedCurrencyDollar(cellText, foundClose) ||
-            isShellVariableDollar(cellText, i) ||
-            isCurrencyAmountStart(cellText, i) ||
-            isCustomIgnoredDollar(cellText, i, customPatterns) ||
-            isCustomIgnoredDollar(cellText, foundClose, customPatterns) ||
+            (p.localization && isFormatSpecifierDollar(cellText, i)) ||
+            (p.localization && isFormatSpecifierDollar(cellText, foundClose)) ||
+            (p.currency && isPrefixedCurrencyDollar(cellText, i)) ||
+            (p.currency && isPrefixedCurrencyDollar(cellText, foundClose)) ||
+            isShellVariableDollar(cellText, i, p) ||
+            (p.currency && isCurrencyAmountStart(cellText, i)) ||
+            isCustomIgnoredDollar(cellText, i, effectivePatterns) ||
+            isCustomIgnoredDollar(cellText, foundClose, effectivePatterns) ||
             isLikelyNonMathContent(tex);
           spans.push({ raw, tex, display: false, isFalsePositive });
           i = foundClose + 1;
@@ -1178,8 +1374,12 @@ function extractMathSpanDetailsFromCell(cellText, customPatterns = []) {
   return spans;
 }
 
-function extractMathSpansFromCell(cellText, customPatterns = []) {
-  return extractMathSpanDetailsFromCell(cellText, customPatterns).map((item) => item.raw);
+function extractMathSpansFromCell(
+  cellText,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
+  return extractMathSpanDetailsFromCell(cellText, customPatterns, presets).map((item) => item.raw);
 }
 
 function findMarkdownTableNearLine(doc, approxLineNumber) {
@@ -1340,6 +1540,7 @@ module.exports = {
   countPrecedingBackslashes,
   isEscaped,
   isFormatSpecifierDollar,
+  isPhpPerlVariableDollar,
   isShellVariableDollar,
   isPrefixedCurrencyDollar,
   isCustomIgnoredDollar,
@@ -1354,6 +1555,8 @@ module.exports = {
   isStreamTableLine,
   findTableLineNumbers,
   findNonTableInlineMath,
+  findGuardedNonMathHints,
+  findGuardedNonMathHintAtPosition,
   findMathAtPosition,
   buildTextLineDoc,
   findProtectedInlineRangesInLine,

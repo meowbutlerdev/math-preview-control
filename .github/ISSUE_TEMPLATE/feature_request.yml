@@ -1,0 +1,34 @@
+name: Feature Request / Pattern Suggestion
+description: Suggest a new feature, UX improvement, or non-math $ pattern to ignore
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement! (English or Korean is welcome.)
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem are you trying to solve, or what workflow would this improve?
+      placeholder: e.g., I frequently paste Markdown notes into GitHub and want to copy them with non-math $ escaped without modifying my Obsidian note.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution or $ pattern examples
+      description: Describe how you envision the feature working, or include real-world Markdown examples.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Have you tried any workarounds (e.g., custom $ prefixes, folder/tag rules, or Safe Escape)?
+    validations:
+      required: false

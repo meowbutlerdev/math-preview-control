@@ -2,10 +2,12 @@ const { loadMathJax, renderMath, finishRenderMath } = require('obsidian');
 const { StateField } = require('@codemirror/state');
 const { Decoration, EditorView, WidgetType } = require('@codemirror/view');
 
+const { DEFAULT_PATTERN_PRESETS } = require('./constants');
 const { isLivePreview } = require('./utils');
 const {
   findDisplayMathBlocks,
   findNonTableInlineMath,
+  findGuardedNonMathHints,
   detectLatexSyntaxError,
 } = require('./scanner');
 
@@ -182,12 +184,17 @@ class InlineMathWidget extends WidgetType {
   }
 }
 
-function createMathPreviewField(includeInline, useSmartFilter, customPatterns = []) {
+function createMathPreviewField(
+  includeInline,
+  useSmartFilter,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   const build = (state) => {
     if (!isLivePreview(state)) return Decoration.none;
     const blocks = findDisplayMathBlocks(state.doc);
     const inlineMatches = includeInline
-      ? findNonTableInlineMath(state.doc, blocks, useSmartFilter, customPatterns)
+      ? findNonTableInlineMath(state.doc, blocks, useSmartFilter, customPatterns, presets)
       : [];
 
     if (!blocks.length && !inlineMatches.length) return Decoration.none;
@@ -244,6 +251,49 @@ function createMathPreviewField(includeInline, useSmartFilter, customPatterns = 
   });
 }
 
+function createSmartGuardHintsField(
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+  formatTooltip = null,
+) {
+  const build = (state) => {
+    if (!isLivePreview(state)) return Decoration.none;
+    const blocks = findDisplayMathBlocks(state.doc);
+    const hints = findGuardedNonMathHints(state.doc, blocks, customPatterns, presets);
+    if (!hints.length) return Decoration.none;
+
+    const decorations = hints.map((hint) => {
+      const title =
+        typeof formatTooltip === 'function'
+          ? formatTooltip(hint.reason)
+          : `Smart Guard protected: ${hint.reason}`;
+      return Decoration.mark({
+        class: 'mpc-guard-hint',
+        attributes: {
+          'data-mpc-reason': hint.reason,
+          title,
+        },
+      }).range(hint.from, hint.to);
+    });
+
+    return Decoration.set(decorations, true);
+  };
+
+  return StateField.define({
+    create: build,
+    update(decorations, tr) {
+      if (
+        tr.docChanged ||
+        isLivePreview(tr.startState) !== isLivePreview(tr.state)
+      ) {
+        return build(tr.state);
+      }
+      return decorations;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
+}
+
 const blockMathPreviewField = createMathPreviewField(false, true);
 const guardedMathPreviewFieldSmart = createMathPreviewField(true, true);
 const guardedMathPreviewFieldBasic = createMathPreviewField(true, false);
@@ -253,6 +303,7 @@ module.exports = {
   BlockMathWidget,
   InlineMathWidget,
   createMathPreviewField,
+  createSmartGuardHintsField,
   blockMathPreviewField,
   guardedMathPreviewFieldSmart,
   guardedMathPreviewFieldBasic,
