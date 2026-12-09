@@ -1,6 +1,7 @@
 const { Modal, Notice } = require('obsidian');
 
 const { inspectNoteDollars, applyEscapePositions } = require('./scanner');
+const { buildRuleExportPayload, parseRuleImportPayload } = require('./utils');
 
 class BulkApplyConfirmationModal extends Modal {
   constructor(app, plugin, disablePreview) {
@@ -421,8 +422,281 @@ class NoteDollarAuditModal extends Modal {
   }
 }
 
+class RuleImportExportModal extends Modal {
+  constructor(app, plugin, onImported) {
+    super(app);
+    this.plugin = plugin;
+    this.onImported = onImported;
+    this.activeTab = 'export';
+    this.includeSmartGuardExport = false;
+    this.importRawText = '';
+    this.importStrategy = 'merge';
+    this.includeSmartGuardImport = false;
+  }
+
+  getExportJsonText() {
+    const payload = buildRuleExportPayload(this.plugin.settings, {
+      includeSmartGuard: this.includeSmartGuardExport,
+      pluginVersion: this.plugin.manifest?.version || '1.7.0',
+    });
+    return JSON.stringify(payload, null, 2);
+  }
+
+  renderExportTab(panelEl) {
+    panelEl.createEl('p', {
+      text: this.plugin.t('jsonExportDesc'),
+      cls: 'mpc-audit-subtitle',
+    });
+
+    const optRow = panelEl.createEl('label', { cls: 'mpc-json-checkbox-row' });
+    const checkbox = optRow.createEl('input', { type: 'checkbox' });
+    checkbox.checked = this.includeSmartGuardExport;
+    optRow.createSpan({ text: this.plugin.t('jsonIncludeSmartGuardExport') });
+
+    const textarea = panelEl.createEl('textarea', {
+      cls: 'mpc-json-textarea',
+      attr: { readonly: 'readonly', rows: '12', spellcheck: 'false' },
+    });
+    textarea.value = this.getExportJsonText();
+
+    checkbox.addEventListener('change', () => {
+      this.includeSmartGuardExport = checkbox.checked;
+      textarea.value = this.getExportJsonText();
+    });
+
+    const buttons = panelEl.createDiv({ cls: 'modal-button-container mpc-json-buttons' });
+    const copyBtn = buttons.createEl('button', {
+      text: this.plugin.t('jsonCopyButton'),
+      cls: 'mod-cta',
+    });
+    copyBtn.addEventListener('click', async () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(textarea.value);
+          new Notice(this.plugin.t('noticeJsonCopied'));
+        } else {
+          throw new Error('Clipboard unavailable');
+        }
+      } catch (_error) {
+        new Notice(this.plugin.t('noticeCopyFailed'));
+      }
+    });
+
+    const downloadBtn = buttons.createEl('button', {
+      text: this.plugin.t('jsonDownloadButton'),
+    });
+    downloadBtn.addEventListener('click', () => {
+      try {
+        const blob = new Blob([textarea.value], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'math-preview-control-rules.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        new Notice(this.plugin.t('noticeJsonDownloaded'));
+      } catch (_error) {
+        new Notice(this.plugin.t('noticeCopyFailed'));
+      }
+    });
+  }
+
+  renderImportTab(panelEl) {
+    panelEl.createEl('p', {
+      text: this.plugin.t('jsonImportDesc'),
+      cls: 'mpc-audit-subtitle',
+    });
+
+    const fileRow = panelEl.createDiv({ cls: 'mpc-json-file-row' });
+    const fileInput = fileRow.createEl('input', {
+      type: 'file',
+      cls: 'mpc-json-file-input',
+      attr: { accept: '.json,application/json' },
+    });
+    const fileBtn = fileRow.createEl('button', {
+      text: this.plugin.t('jsonChooseFileButton'),
+      attr: { type: 'button' },
+    });
+    fileBtn.addEventListener('click', () => fileInput.click());
+
+    const textarea = panelEl.createEl('textarea', {
+      cls: 'mpc-json-textarea',
+      attr: {
+        rows: '9',
+        spellcheck: 'false',
+        placeholder: this.plugin.t('jsonImportPlaceholder'),
+      },
+    });
+    textarea.value = this.importRawText;
+
+    const statusEl = panelEl.createDiv({ cls: 'mpc-json-status' });
+
+    const strategyRow = panelEl.createDiv({ cls: 'mpc-json-strategy-row' });
+    strategyRow.createSpan({ text: this.plugin.t('jsonStrategyLabel') });
+    const strategySelect = strategyRow.createEl('select', { cls: 'dropdown' });
+    strategySelect.createEl('option', {
+      value: 'merge',
+      text: this.plugin.t('jsonStrategyMerge'),
+    });
+    strategySelect.createEl('option', {
+      value: 'replace',
+      text: this.plugin.t('jsonStrategyReplace'),
+    });
+    strategySelect.value = this.importStrategy;
+    strategySelect.addEventListener('change', () => {
+      this.importStrategy = strategySelect.value === 'replace' ? 'replace' : 'merge';
+    });
+
+    const smartRow = panelEl.createEl('label', { cls: 'mpc-json-checkbox-row is-hidden' });
+    const smartCheckbox = smartRow.createEl('input', { type: 'checkbox' });
+    smartCheckbox.checked = this.includeSmartGuardImport;
+    smartRow.createSpan({ text: this.plugin.t('jsonIncludeSmartGuardImport') });
+    smartCheckbox.addEventListener('change', () => {
+      this.includeSmartGuardImport = smartCheckbox.checked;
+    });
+
+    const buttons = panelEl.createDiv({ cls: 'modal-button-container mpc-json-buttons' });
+    const cancelBtn = buttons.createEl('button', { text: this.plugin.t('cancel') });
+    cancelBtn.addEventListener('click', () => this.close());
+    const applyBtn = buttons.createEl('button', {
+      text: this.plugin.t('jsonApplyImportButton'),
+      cls: 'mod-cta',
+    });
+
+    let currentParsed = null;
+    const validateAndRefresh = () => {
+      const raw = textarea.value;
+      this.importRawText = raw;
+      statusEl.removeClass('is-valid', 'is-error');
+
+      if (!raw.trim()) {
+        currentParsed = null;
+        statusEl.setText(this.plugin.t('jsonStatusEmpty'));
+        smartRow.addClass('is-hidden');
+        applyBtn.disabled = true;
+        return;
+      }
+
+      const result = parseRuleImportPayload(raw);
+      if (!result.ok) {
+        currentParsed = null;
+        const key =
+          result.errorCode === 'unsupported-version'
+            ? 'jsonStatusUnsupportedVersion'
+            : result.errorCode === 'invalid-format'
+              ? 'jsonStatusInvalidFormat'
+              : 'jsonStatusInvalidJson';
+        statusEl.setText(this.plugin.t(key));
+        statusEl.addClass('is-error');
+        smartRow.addClass('is-hidden');
+        applyBtn.disabled = true;
+        return;
+      }
+
+      currentParsed = result;
+      statusEl.setText(
+        this.plugin.t(result.hasSmartGuard ? 'jsonStatusValidWithSmart' : 'jsonStatusValid', {
+          folders: result.counts.folders,
+          globs: result.counts.globs,
+          tags: result.counts.tags,
+          notes: result.counts.notes,
+        }),
+      );
+      statusEl.addClass('is-valid');
+      smartRow.toggleClass('is-hidden', !result.hasSmartGuard);
+      applyBtn.disabled = false;
+    };
+
+    textarea.addEventListener('input', validateAndRefresh);
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        textarea.value = typeof reader.result === 'string' ? reader.result : '';
+        validateAndRefresh();
+      };
+      reader.readAsText(file);
+    });
+
+    applyBtn.addEventListener('click', async () => {
+      if (!currentParsed) return;
+      applyBtn.disabled = true;
+      cancelBtn.disabled = true;
+      const ok = await this.plugin.importRulesSnapshot(currentParsed, {
+        strategy: this.importStrategy,
+        includeSmartGuard: this.includeSmartGuardImport,
+      });
+      if (ok) {
+        this.close();
+        if (typeof this.onImported === 'function') this.onImported();
+      } else {
+        applyBtn.disabled = false;
+        cancelBtn.disabled = false;
+      }
+    });
+
+    validateAndRefresh();
+  }
+
+  renderBody() {
+    const { contentEl } = this;
+    contentEl.empty();
+
+    contentEl.createEl('h2', {
+      text: this.plugin.t('jsonModalTitle'),
+      cls: 'mpc-audit-title',
+    });
+
+    const tabBar = contentEl.createDiv({
+      cls: 'mpc-settings-tabs mpc-json-tabs',
+      attr: { role: 'tablist' },
+    });
+    const tabs = [
+      { id: 'export', label: this.plugin.t('jsonTabExport') },
+      { id: 'import', label: this.plugin.t('jsonTabImport') },
+    ];
+    for (const tab of tabs) {
+      const isActive = this.activeTab === tab.id;
+      const btn = tabBar.createEl('button', {
+        text: tab.label,
+        cls: `mpc-settings-tab${isActive ? ' is-active' : ''}`,
+        attr: {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': isActive ? 'true' : 'false',
+        },
+      });
+      btn.addEventListener('click', () => {
+        if (this.activeTab === tab.id) return;
+        this.activeTab = tab.id;
+        this.renderBody();
+      });
+    }
+
+    const panelEl = contentEl.createDiv({ cls: 'mpc-json-panel' });
+    if (this.activeTab === 'import') {
+      this.renderImportTab(panelEl);
+    } else {
+      this.renderExportTab(panelEl);
+    }
+  }
+
+  onOpen() {
+    this.modalEl?.addClass?.('mpc-json-modal');
+    this.renderBody();
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
 module.exports = {
   BulkApplyConfirmationModal,
   FolderRuleConflictModal,
   NoteDollarAuditModal,
+  RuleImportExportModal,
 };

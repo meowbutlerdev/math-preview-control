@@ -53,9 +53,10 @@ Even when Math Preview is turned off, hover over or place the cursor inside any 
 - **Hover / Cursor temporary math popover**: While Math Preview is disabled (`Off`, `Tables only`, or `Inline only`), hover over or place the cursor inside any valid LaTeX expression to inspect its rendered output in a floating popover—with configurable hover delay (`0` / `150` / `300 ms`), **Copy LaTeX**, one-click **Ignore `$prefix`** for false positives, inline **LaTeX syntax error hints**, and mobile keyboard/selection-toolbar collision avoidance.
 - **Safe Copy for External Sharing (zero note modification)**: Run **Copy Selection / Current Note with Safe-Escaped `$`** (from the Command Palette or note menu) to copy Markdown with non-math `$` escaped to `\$` for GitHub, Notion, or Slack—without ever modifying your Obsidian note.
 - **Integrated note `$` audit & safe escape (manual)**: Run **Inspect & Safe-Escape `$` in Current Note** (from the Command Palette, status bar right-click menu, or File Explorer submenu) to inspect every unescaped `$` with line numbers and classification reasons, jump to any line, and selectively escape non-math `$` characters to `\$` in a single undoable edit (`Cmd/Ctrl+Z`) for Reading view, PDF export, GitHub, and Notion compatibility. You can also run **Escape Non-Math `$` in Selection** for quick partial escapes.
-- **Per-note quick toggle & status bar menu**: Click the bottom status bar indicator (or mobile editor header button) to toggle between **On** and your preferred off mode, or **right-click the status bar** (or a note in the File Explorer) to see the active rule source and pick any of the four modes directly.
+- **Per-note quick toggle, session temporary toggle & inheritance chain**: Click the bottom status bar indicator (or mobile editor header button) to toggle between **On** and your preferred off mode, or **right-click the status bar** (or a note in the File Explorer) to inspect the active rule source and full inheritance chain, trigger a **session-only temporary toggle** (never saved to `data.json`; reverts when the note tab closes or on restart), or revert to the inherited rule in one click.
 - **Optional read-only Frontmatter property**: Disabled by default. When enabled in settings, reads a user-authored `math-preview` property (`on`, `off`, `tables-only`, or `inline-only`) without ever writing to frontmatter.
-- **Folder & tag rules**: Assign any mode to specific folders—via the File Explorer right-click submenu or plugin settings—and configure a tag rule mode for notes matching specified tags (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
+- **Folder, file/path pattern (Glob) & tag rules**: Assign any mode to specific folders, match notes by filename/path Glob patterns (`Daily/*`, `*-changelog.md`, `Docs/**/*.md`) with configurable folder-vs-pattern priority, and configure tag rules (including nested subtags). When updating a folder rule that has existing child overrides, you can choose whether to overwrite them or keep them intact.
+- **Rule search, mode filter & JSON backup/transfer**: Under **Settings → Rules & Overrides**, search rules by path, pattern, or tag, filter by mode, and export/import your rule set (with optional Smart Guard patterns & presets) as JSON using Merge or Replace mode.
 - **Vault default, per-note list & bulk actions**: Set a vault-wide default mode (which also applies to newly created notes), inspect or remove individual per-note overrides in settings, or reset all overrides in one step.
 - **Automatic external settings sync**: Automatically reloads synced `data.json` changes across desktop and mobile devices (Obsidian Sync, iCloud Drive, Syncthing, Git, etc.) without restarting Obsidian.
 - **Automatic language detection**: Follows Obsidian's interface language by default (`Auto`), with manual options for English and Korean.
@@ -65,11 +66,12 @@ Even when Math Preview is turned off, hover over or place the cursor inside any 
 
 When multiple rules match a note, they are applied in this order:
 
-1. **Per-note override** (highest priority)
-2. **Frontmatter `math-preview` property** (optional, read-only, off by default)
-3. **Deepest matching folder rule** (for example, `Dev/Math` overrides `Dev`)
-4. **Matching tag rule** (frontmatter `tags` or inline `#tags`, including nested subtags)
-5. **Vault default**
+1. **Session temporary toggle** (in-memory only, never written to `data.json`)
+2. **Per-note override**
+3. **Frontmatter `math-preview` property** (optional, read-only, off by default)
+4. **Deepest matching folder rule** / **File or path pattern (Glob) rule** (folder wins by default; configurable in settings)
+5. **Matching tag rule** (frontmatter `tags` or inline `#tags`, including nested subtags)
+6. **Vault default**
 
 ## Scope
 
@@ -98,8 +100,8 @@ Live Preview integration uses Obsidian's bundled HyperMD mode with `math: false`
 - **Safe copy & safe escape (manual)**: Run **Copy Selection / Current Note with Safe-Escaped $** to paste clean Markdown into GitHub, Notion, or Slack without modifying your note, or run **Inspect & Safe-Escape $ in Current Note** / **Escape Non-Math $ in Selection** to review and escape non-math `$` in one undoable step.
 - **Frontmatter (optional)**: Enable **Read frontmatter property (`math-preview`)** in settings, then add `math-preview: off` (or `on`, `tables-only`, `inline-only`) to a note's frontmatter.
 - **Smart Guard, preset packs & visual hints**: Toggle single-`$` multiline guard, one-click non-math `$` preset packs, inline Smart Guard hints and cursor floating chip (`Mobile only` / `Always` / `Off`), custom `$` prefixes, temporary popover mode, and hover delay (`0` / `150` / `300 ms`) under **Settings → Smart Guard**.
-- **Folder & tag rules**: Right-click any folder in the File Explorer (**Math Preview** submenu) or manage tag chips, folder rules, per-note overrides, and bulk actions under **Settings → Rules & Overrides**.
-- **Vault default**: Set **Default Live Preview math mode** and UI indicators under **Settings → General**.
+- **Folder, Glob pattern & tag rules**: Right-click any folder in the File Explorer (**Math Preview** submenu) or search, filter, manage tag chips, Glob patterns, folder rules, per-note overrides, and JSON export/import under **Settings → Rules & Overrides**.
+- **Vault default & temporary toggle lifetime**: Set **Default Live Preview math mode**, temporary toggle lifetime (`tab close` / `restart`), and UI indicators under **Settings → General**.
 
 ## Data storage
 

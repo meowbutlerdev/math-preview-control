@@ -3,6 +3,13 @@ import Module from 'node:module';
 import { createRequire } from 'node:module';
 
 // Minimal stubs for Obsidian & CodeMirror modules so we can test pure helper functions in Node.
+class StubTFile {
+  constructor(path) {
+    this.path = path;
+    this.extension = path.split('.').pop() || '';
+    this.basename = path.split('/').pop()?.replace(/\.md$/i, '') || path;
+  }
+}
 const originalLoad = Module._load;
 Module._load = function patchedLoad(request, parent, isMain) {
   if (request === 'obsidian') {
@@ -13,7 +20,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
       Notice: class Notice {},
       Modal: class Modal {},
       Menu: class Menu {},
-      TFile: class TFile {},
+      TFile: StubTFile,
       TFolder: class TFolder {},
       Platform: { isMobile: false },
       normalizePath: (p) => String(p).replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '') || '.',
@@ -50,7 +57,8 @@ Module._load = function patchedLoad(request, parent, isMain) {
 };
 
 const require = createRequire(import.meta.url);
-const { _internals } = require('../src/main.js');
+const MathPreviewControlPlugin = require('../src/main.js');
+const { _internals } = MathPreviewControlPlugin;
 Module._load = originalLoad;
 
 function makeDoc(text) {
@@ -494,6 +502,186 @@ test('findGuardedNonMathHints returns exact spans and reasons while skipping fro
     { frontend: true },
   );
   assert.equal(hitMath, null);
+});
+
+// 9. v1.7.0 Glob pattern rules, JSON Export/Import, and Rule Inheritance Chain
+test('normalizeGlobPattern, normalizeGlobRules, matchGlobPattern, and findMatchingGlobRule handle glob patterns accurately', () => {
+  assert.equal(_internals.normalizeGlobPattern('  /Daily\\*.md  '), 'Daily/*.md');
+  assert.equal(_internals.normalizeGlobPattern('  '), '');
+
+  const rules = _internals.normalizeGlobRules([
+    { pattern: 'Daily/*', mode: 'disabled' },
+    { pattern: 'daily/*', mode: 'tables-only' },
+    { pattern: '*-changelog.md', mode: 'tables-only' },
+    { pattern: 'Docs/**/*.md', mode: 'inline-only' },
+    { pattern: 'Notes/202?-summary.md', mode: 'disabled' },
+    { pattern: '', mode: 'disabled' },
+    { pattern: 'Bad/*', mode: 'invalid-mode' },
+  ]);
+  assert.equal(rules.length, 4);
+
+  assert.equal(_internals.matchGlobPattern('Daily/2026-12-09.md', 'Daily/*'), true);
+  assert.equal(_internals.matchGlobPattern('Daily/sub/2026-12-09.md', 'Daily/*'), false);
+  assert.equal(_internals.matchGlobPattern('Docs/a.md', 'Docs/**/*.md'), true);
+  assert.equal(_internals.matchGlobPattern('Docs/sub/deep/a.md', 'Docs/**/*.md'), true);
+  assert.equal(_internals.matchGlobPattern('Other/Docs/a.md', 'Docs/**/*.md'), false);
+
+  assert.equal(_internals.matchGlobPattern('2026-CHANGELOG.md', '*-changelog.md'), true);
+  assert.equal(_internals.matchGlobPattern('Releases/v1.7-changelog.md', '*-changelog.md'), true);
+  assert.equal(_internals.matchGlobPattern('Releases/changelog.md', '*-changelog.md'), false);
+
+  assert.equal(_internals.matchGlobPattern('Notes/2026-summary.md', 'Notes/202?-summary.md'), true);
+  assert.equal(_internals.matchGlobPattern('Notes/20260-summary.md', 'Notes/202?-summary.md'), false);
+  assert.equal(_internals.matchGlobPattern('Price (USD)+1.md', 'Price (USD)+1.md'), true);
+
+  const firstMatch = _internals.findMatchingGlobRule('Daily/2026-changelog.md', rules);
+  assert.equal(firstMatch?.pattern, 'daily/*');
+  assert.equal(firstMatch?.mode, 'tables-only');
+});
+
+test('buildRuleExportPayload, parseRuleImportPayload, and applyImportedRules support Merge/Replace and optional Smart Guard', () => {
+  const sourceSettings = {
+    defaultMode: 'enabled',
+    globRulePrecedence: 'before-folder',
+    tagMode: 'tables-only',
+    disabledTags: ['i18n', 'no-math'],
+    globRules: [{ pattern: 'Daily/*', mode: 'disabled' }],
+    folderRules: { 'Dev/i18n': 'disabled' },
+    noteOverrides: { 'Notes/spec.md': 'inline-only' },
+    smartPatternFilter: true,
+    guardSingleLineMath: true,
+    customIgnorePatterns: ['$emit', '$.'],
+    patternPresets: { currency: true, localization: true, shell: true, phpPerl: true, frontend: true },
+  };
+
+  const rulesOnly = _internals.buildRuleExportPayload(sourceSettings, { includeSmartGuard: false });
+  assert.equal(rulesOnly.schemaVersion, 1);
+  assert.equal(rulesOnly.smartGuard, undefined);
+
+  const parsedRulesOnly = _internals.parseRuleImportPayload(JSON.stringify(rulesOnly));
+  assert.equal(parsedRulesOnly.ok, true);
+  assert.equal(parsedRulesOnly.hasSmartGuard, false);
+  assert.deepEqual(parsedRulesOnly.counts, { folders: 1, globs: 1, tags: 2, notes: 1, customPatterns: 0 });
+
+  const withSmart = _internals.buildRuleExportPayload(sourceSettings, { includeSmartGuard: true });
+  assert.ok(withSmart.smartGuard);
+  const parsedWithSmart = _internals.parseRuleImportPayload(JSON.stringify(withSmart));
+  assert.equal(parsedWithSmart.ok, true);
+  assert.equal(parsedWithSmart.hasSmartGuard, true);
+
+  assert.equal(_internals.parseRuleImportPayload('{bad json').errorCode, 'invalid-json');
+  assert.equal(_internals.parseRuleImportPayload('{}').errorCode, 'invalid-format');
+  assert.equal(
+    _internals.parseRuleImportPayload(JSON.stringify({ schemaVersion: 99, rules: {} })).errorCode,
+    'unsupported-version',
+  );
+
+  const rawCompat = _internals.parseRuleImportPayload(JSON.stringify({
+    folderRules: { Work: 'tables-only' },
+    disabledTags: ['finance'],
+  }));
+  assert.equal(rawCompat.ok, true);
+  assert.equal(rawCompat.counts.folders, 1);
+  assert.equal(rawCompat.counts.tags, 1);
+
+  const targetSettings = {
+    defaultMode: 'enabled',
+    globRulePrecedence: 'after-folder',
+    tagMode: 'disabled',
+    disabledTags: ['existing'],
+    globRules: [{ pattern: '*-log.md', mode: 'tables-only' }],
+    folderRules: { Existing: 'disabled' },
+    noteOverrides: { 'Existing/a.md': 'disabled' },
+    smartPatternFilter: true,
+    guardSingleLineMath: true,
+    customIgnorePatterns: ['$old'],
+    patternPresets: { currency: true, localization: true, shell: true, phpPerl: true, frontend: false },
+  };
+
+  const mergedNoSmart = _internals.applyImportedRules(targetSettings, parsedWithSmart, {
+    strategy: 'merge',
+    includeSmartGuard: false,
+  });
+  assert.ok(mergedNoSmart.folderRules.Existing);
+  assert.ok(mergedNoSmart.folderRules['Dev/i18n']);
+  assert.equal(mergedNoSmart.globRules.length, 2);
+  assert.deepEqual(mergedNoSmart.disabledTags, ['existing', 'i18n', 'no-math']);
+  assert.deepEqual(mergedNoSmart.customIgnorePatterns, ['$old']);
+  assert.equal(mergedNoSmart.patternPresets.frontend, false);
+
+  const mergedWithSmart = _internals.applyImportedRules(targetSettings, parsedWithSmart, {
+    strategy: 'merge',
+    includeSmartGuard: true,
+  });
+  assert.deepEqual(mergedWithSmart.customIgnorePatterns, ['$.', '$emit', '$old']);
+  assert.equal(mergedWithSmart.patternPresets.frontend, true);
+
+  const replaced = _internals.applyImportedRules(targetSettings, parsedWithSmart, {
+    strategy: 'replace',
+    includeSmartGuard: true,
+  });
+  assert.equal(Object.keys(replaced.folderRules).length, 1);
+  assert.equal(replaced.folderRules.Existing, undefined);
+  assert.equal(replaced.globRules.length, 1);
+  assert.deepEqual(replaced.customIgnorePatterns, ['$.', '$emit']);
+});
+
+test('resolveMathStateWithChain honors session, note, frontmatter, configurable folder/glob priority, tag, and default', () => {
+  const plugin = Object.create(MathPreviewControlPlugin.prototype);
+  plugin.sessionOverrides = new Map();
+  plugin.settings = {
+    defaultMode: 'enabled',
+    readFrontmatterProperty: true,
+    globRulePrecedence: 'after-folder',
+    globRules: [{ pattern: 'Daily/*', mode: 'inline-only' }],
+    folderRules: { Daily: 'tables-only' },
+    disabledTags: ['no-math'],
+    tagMode: 'disabled',
+    noteOverrides: {},
+  };
+  plugin.app = {
+    metadataCache: {
+      getFileCache: () => ({
+        frontmatter: { 'math-preview': 'off' },
+        tags: [{ tag: '#no-math' }],
+      }),
+    },
+  };
+
+  const file = new StubTFile('Daily/2026-12-09.md');
+
+  // Default precedence: folder before glob
+  const res1 = plugin.resolveMathStateWithChain(file);
+  assert.equal(res1.source, 'frontmatter');
+  assert.deepEqual(
+    res1.chain.map((c) => c.source),
+    ['frontmatter', 'folder', 'glob', 'tag', 'default'],
+  );
+  assert.equal(res1.inherited.source, 'folder');
+
+  // Configurable precedence: glob before folder
+  plugin.settings.globRulePrecedence = 'before-folder';
+  plugin.settings.readFrontmatterProperty = false;
+  const res2 = plugin.resolveMathStateWithChain(file);
+  assert.equal(res2.source, 'glob');
+  assert.equal(res2.mode, 'inline-only');
+  assert.deepEqual(
+    res2.chain.map((c) => c.source),
+    ['glob', 'folder', 'tag', 'default'],
+  );
+  assert.equal(res2.inherited.source, 'folder');
+
+  // Session temporary override beats per-note override without mutating settings
+  plugin.settings.noteOverrides[file.path] = 'disabled';
+  plugin.sessionOverrides.set(file.path, 'enabled');
+  const res3 = plugin.resolveMathStateWithChain(file);
+  assert.equal(res3.source, 'session');
+  assert.equal(res3.mode, 'enabled');
+  assert.equal(res3.inherited.source, 'note');
+  assert.deepEqual(
+    res3.chain.map((c) => c.source),
+    ['session', 'note', 'glob', 'folder', 'tag', 'default'],
+  );
 });
 
 console.log(`All ${passed} unit tests passed.`);

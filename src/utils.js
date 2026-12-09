@@ -9,6 +9,8 @@ const {
   VALID_MODES,
   OFF_MODES,
   POPOVER_DELAY_OPTIONS,
+  GLOB_PRECEDENCE_OPTIONS,
+  RULE_EXPORT_SCHEMA_VERSION,
   PATTERN_PRESET_KEYS,
   DEFAULT_PATTERN_PRESETS,
   FRONTEND_PRESET_PREFIXES,
@@ -166,6 +168,350 @@ function isNestedTableCellEditor(view) {
   return Boolean(view?.dom?.closest?.('.cm-table-widget'));
 }
 
+function normalizeGlobPattern(rawPattern) {
+  if (typeof rawPattern !== 'string') return '';
+  let pattern = rawPattern.trim().replace(/\\/g, '/');
+  pattern = pattern.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/+$/, '');
+  pattern = pattern.replace(/\/{2,}/g, '/');
+  return pattern;
+}
+
+function normalizeGlobRules(rawRules) {
+  const result = [];
+  const indexByPattern = new Map();
+
+  const upsert = (rawPattern, mode) => {
+    const pattern = normalizeGlobPattern(rawPattern);
+    if (!pattern || !isValidMode(mode)) return;
+    const key = pattern.toLowerCase();
+    if (indexByPattern.has(key)) {
+      result[indexByPattern.get(key)] = { pattern, mode };
+    } else {
+      indexByPattern.set(key, result.length);
+      result.push({ pattern, mode });
+    }
+  };
+
+  if (Array.isArray(rawRules)) {
+    for (const entry of rawRules) {
+      if (!entry || typeof entry !== 'object') continue;
+      upsert(entry.pattern, entry.mode);
+    }
+  } else if (rawRules && typeof rawRules === 'object') {
+    for (const [pattern, mode] of Object.entries(rawRules)) {
+      upsert(pattern, mode);
+    }
+  }
+
+  return result;
+}
+
+const globRegexCache = new Map();
+
+function compileGlobToRegExp(rawPattern) {
+  const pattern = normalizeGlobPattern(rawPattern);
+  if (!pattern) return null;
+  if (globRegexCache.has(pattern)) {
+    return globRegexCache.get(pattern);
+  }
+
+  const hasSlash = pattern.includes('/');
+  let body = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        while (pattern[i + 1] === '*') i += 1;
+        if (pattern[i + 1] === '/') {
+          i += 1;
+          body += '(?:.*/)?';
+        } else {
+          body += '.*';
+        }
+      } else {
+        body += '[^/]*';
+      }
+    } else if (ch === '?') {
+      body += '[^/]';
+    } else if ('\\^$.|+()[]{}'.includes(ch)) {
+      body += `\\${ch}`;
+    } else {
+      body += ch;
+    }
+  }
+
+  const source = hasSlash ? `^${body}$` : `^(?:.*/)?${body}$`;
+  const regex = new RegExp(source, 'i');
+  if (globRegexCache.size > 256) globRegexCache.clear();
+  globRegexCache.set(pattern, regex);
+  return regex;
+}
+
+function matchGlobPattern(filePath, rawPattern) {
+  const normalizedPath = normalizeVaultPath(filePath);
+  if (!normalizedPath || normalizedPath === '/') return false;
+  const regex = compileGlobToRegExp(rawPattern);
+  if (!regex) return false;
+  return regex.test(normalizedPath);
+}
+
+function findMatchingGlobRule(filePath, globRules) {
+  if (!Array.isArray(globRules) || globRules.length === 0) return null;
+  for (const rule of globRules) {
+    if (!rule || !isValidMode(rule.mode)) continue;
+    if (matchGlobPattern(filePath, rule.pattern)) {
+      return rule;
+    }
+  }
+  return null;
+}
+
+function buildRuleExportPayload(settingsObj, options = {}) {
+  const includeSmartGuard = Boolean(options.includeSmartGuard);
+  const pluginVersion = typeof options.pluginVersion === 'string' ? options.pluginVersion : '1.7.0';
+
+  const sortedFolders = {};
+  for (const key of Object.keys(settingsObj?.folderRules || {}).sort()) {
+    sortedFolders[key] = settingsObj.folderRules[key];
+  }
+
+  const sortedOverrides = {};
+  for (const key of Object.keys(settingsObj?.noteOverrides || {}).sort()) {
+    sortedOverrides[key] = settingsObj.noteOverrides[key];
+  }
+
+  const payload = {
+    schemaVersion: RULE_EXPORT_SCHEMA_VERSION,
+    pluginVersion,
+    exportedAt: options.exportedAt || new Date().toISOString(),
+    rules: {
+      defaultMode: isValidMode(settingsObj?.defaultMode) ? settingsObj.defaultMode : 'enabled',
+      preferredOffMode: isValidOffMode(settingsObj?.preferredOffMode)
+        ? settingsObj.preferredOffMode
+        : 'disabled',
+      readFrontmatterProperty: Boolean(settingsObj?.readFrontmatterProperty),
+      disabledTags: Array.isArray(settingsObj?.disabledTags)
+        ? [...new Set(settingsObj.disabledTags.map(normalizeTag).filter(Boolean))].sort()
+        : [],
+      tagMode: isValidOffMode(settingsObj?.tagMode) ? settingsObj.tagMode : 'disabled',
+      globRulePrecedence: GLOB_PRECEDENCE_OPTIONS.has(settingsObj?.globRulePrecedence)
+        ? settingsObj.globRulePrecedence
+        : 'after-folder',
+      globRules: normalizeGlobRules(settingsObj?.globRules),
+      folderRules: sortedFolders,
+      noteOverrides: sortedOverrides,
+    },
+  };
+
+  if (includeSmartGuard) {
+    payload.smartGuard = {
+      guardSingleLineMath:
+        typeof settingsObj?.guardSingleLineMath === 'boolean'
+          ? settingsObj.guardSingleLineMath
+          : true,
+      smartPatternFilter:
+        typeof settingsObj?.smartPatternFilter === 'boolean'
+          ? settingsObj.smartPatternFilter
+          : true,
+      patternPresets: normalizePatternPresets(settingsObj?.patternPresets),
+      customIgnorePatterns: parseCustomIgnorePatterns(settingsObj?.customIgnorePatterns),
+    };
+  }
+
+  return payload;
+}
+
+function parseRuleImportPayload(input) {
+  let parsed = input;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return { ok: false, errorCode: 'invalid-json' };
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (_error) {
+      return { ok: false, errorCode: 'invalid-json' };
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, errorCode: 'invalid-format' };
+  }
+
+  if (
+    parsed.schemaVersion !== undefined &&
+    (typeof parsed.schemaVersion !== 'number' || parsed.schemaVersion > RULE_EXPORT_SCHEMA_VERSION)
+  ) {
+    return { ok: false, errorCode: 'unsupported-version' };
+  }
+
+  const ruleSource =
+    parsed.rules && typeof parsed.rules === 'object' && !Array.isArray(parsed.rules)
+      ? parsed.rules
+      : parsed;
+
+  const recognizedRuleKeys = [
+    'defaultMode',
+    'preferredOffMode',
+    'readFrontmatterProperty',
+    'disabledTags',
+    'tagMode',
+    'globRulePrecedence',
+    'globRules',
+    'folderRules',
+    'noteOverrides',
+  ];
+
+  const hasAnyRuleKey = recognizedRuleKeys.some((key) =>
+    Object.prototype.hasOwnProperty.call(ruleSource, key),
+  );
+  if (!hasAnyRuleKey) {
+    return { ok: false, errorCode: 'invalid-format' };
+  }
+
+  const rules = {};
+  if (isValidMode(ruleSource.defaultMode)) rules.defaultMode = ruleSource.defaultMode;
+  if (isValidOffMode(ruleSource.preferredOffMode)) {
+    rules.preferredOffMode = ruleSource.preferredOffMode;
+  }
+  if (typeof ruleSource.readFrontmatterProperty === 'boolean') {
+    rules.readFrontmatterProperty = ruleSource.readFrontmatterProperty;
+  }
+  if (isValidOffMode(ruleSource.tagMode)) rules.tagMode = ruleSource.tagMode;
+  if (GLOB_PRECEDENCE_OPTIONS.has(ruleSource.globRulePrecedence)) {
+    rules.globRulePrecedence = ruleSource.globRulePrecedence;
+  }
+
+  rules.disabledTags = Array.isArray(ruleSource.disabledTags)
+    ? [...new Set(ruleSource.disabledTags.map(normalizeTag).filter(Boolean))].sort()
+    : [];
+
+  rules.globRules = normalizeGlobRules(ruleSource.globRules);
+
+  const folderRules = {};
+  if (ruleSource.folderRules && typeof ruleSource.folderRules === 'object') {
+    for (const [rawPath, mode] of Object.entries(ruleSource.folderRules)) {
+      const normalized = normalizeVaultPath(rawPath);
+      if (normalized && isValidMode(mode)) {
+        folderRules[normalized] = mode;
+      }
+    }
+  }
+  rules.folderRules = folderRules;
+
+  const noteOverrides = {};
+  if (ruleSource.noteOverrides && typeof ruleSource.noteOverrides === 'object') {
+    for (const [rawPath, mode] of Object.entries(ruleSource.noteOverrides)) {
+      const normalized = normalizeVaultPath(rawPath);
+      if (normalized && normalized !== '/' && isValidMode(mode)) {
+        noteOverrides[normalized] = mode;
+      }
+    }
+  }
+  rules.noteOverrides = noteOverrides;
+
+  const sgSource =
+    parsed.smartGuard && typeof parsed.smartGuard === 'object' && !Array.isArray(parsed.smartGuard)
+      ? parsed.smartGuard
+      : Object.prototype.hasOwnProperty.call(parsed, 'customIgnorePatterns') ||
+          Object.prototype.hasOwnProperty.call(parsed, 'patternPresets')
+        ? parsed
+        : null;
+
+  let smartGuard = null;
+  if (sgSource) {
+    smartGuard = {};
+    if (typeof sgSource.guardSingleLineMath === 'boolean') {
+      smartGuard.guardSingleLineMath = sgSource.guardSingleLineMath;
+    }
+    if (typeof sgSource.smartPatternFilter === 'boolean') {
+      smartGuard.smartPatternFilter = sgSource.smartPatternFilter;
+    }
+    if (sgSource.patternPresets && typeof sgSource.patternPresets === 'object') {
+      smartGuard.patternPresets = normalizePatternPresets(sgSource.patternPresets);
+    }
+    if (Array.isArray(sgSource.customIgnorePatterns)) {
+      smartGuard.customIgnorePatterns = parseCustomIgnorePatterns(sgSource.customIgnorePatterns);
+    }
+  }
+
+  const hasSmartGuard = Boolean(smartGuard && Object.keys(smartGuard).length > 0);
+  const counts = {
+    tags: rules.disabledTags.length,
+    folders: Object.keys(rules.folderRules).length,
+    globs: rules.globRules.length,
+    notes: Object.keys(rules.noteOverrides).length,
+    customPatterns: smartGuard?.customIgnorePatterns?.length || 0,
+  };
+
+  return {
+    ok: true,
+    rules,
+    smartGuard: hasSmartGuard ? smartGuard : null,
+    hasSmartGuard,
+    counts,
+  };
+}
+
+function applyImportedRules(currentSettings, imported, options = {}) {
+  const strategy = options.strategy === 'replace' ? 'replace' : 'merge';
+  const includeSmartGuard = Boolean(options.includeSmartGuard && imported?.hasSmartGuard);
+  const next = {
+    ...currentSettings,
+    patternPresets: { ...normalizePatternPresets(currentSettings.patternPresets) },
+    customIgnorePatterns: [...(currentSettings.customIgnorePatterns || [])],
+    disabledTags: [...(currentSettings.disabledTags || [])],
+    globRules: normalizeGlobRules(currentSettings.globRules),
+    folderRules: { ...(currentSettings.folderRules || {}) },
+    noteOverrides: { ...(currentSettings.noteOverrides || {}) },
+  };
+
+  const r = imported.rules || {};
+  if (isValidMode(r.defaultMode)) next.defaultMode = r.defaultMode;
+  if (isValidOffMode(r.preferredOffMode)) next.preferredOffMode = r.preferredOffMode;
+  if (typeof r.readFrontmatterProperty === 'boolean') {
+    next.readFrontmatterProperty = r.readFrontmatterProperty;
+  }
+  if (isValidOffMode(r.tagMode)) next.tagMode = r.tagMode;
+  if (GLOB_PRECEDENCE_OPTIONS.has(r.globRulePrecedence)) {
+    next.globRulePrecedence = r.globRulePrecedence;
+  }
+
+  if (strategy === 'replace') {
+    next.disabledTags = [...(r.disabledTags || [])].sort();
+    next.globRules = normalizeGlobRules(r.globRules);
+    next.folderRules = { ...(r.folderRules || {}) };
+    next.noteOverrides = { ...(r.noteOverrides || {}) };
+  } else {
+    next.disabledTags = [...new Set([...next.disabledTags, ...(r.disabledTags || [])])].sort();
+    next.globRules = normalizeGlobRules([...next.globRules, ...(r.globRules || [])]);
+    next.folderRules = { ...next.folderRules, ...(r.folderRules || {}) };
+    next.noteOverrides = { ...next.noteOverrides, ...(r.noteOverrides || {}) };
+  }
+
+  if (includeSmartGuard && imported.smartGuard) {
+    const sg = imported.smartGuard;
+    if (typeof sg.guardSingleLineMath === 'boolean') {
+      next.guardSingleLineMath = sg.guardSingleLineMath;
+    }
+    if (typeof sg.smartPatternFilter === 'boolean') {
+      next.smartPatternFilter = sg.smartPatternFilter;
+    }
+    if (sg.patternPresets) {
+      next.patternPresets = normalizePatternPresets(
+        strategy === 'replace' ? sg.patternPresets : { ...next.patternPresets, ...sg.patternPresets },
+      );
+    }
+    if (Array.isArray(sg.customIgnorePatterns)) {
+      next.customIgnorePatterns =
+        strategy === 'replace'
+          ? parseCustomIgnorePatterns(sg.customIgnorePatterns)
+          : parseCustomIgnorePatterns([...next.customIgnorePatterns, ...sg.customIgnorePatterns]);
+    }
+  }
+
+  return next;
+}
+
 module.exports = {
   normalizeVaultPath,
   isDescendantPath,
@@ -183,4 +529,12 @@ module.exports = {
   isLivePreview,
   isInLivePreview,
   isNestedTableCellEditor,
+  normalizeGlobPattern,
+  normalizeGlobRules,
+  compileGlobToRegExp,
+  matchGlobPattern,
+  findMatchingGlobRule,
+  buildRuleExportPayload,
+  parseRuleImportPayload,
+  applyImportedRules,
 };

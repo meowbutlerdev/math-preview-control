@@ -17,6 +17,8 @@ const {
   HEADER_VISIBILITY_OPTIONS,
   POPOVER_MODES,
   GUARD_HINT_CHIP_MODES,
+  GLOB_PRECEDENCE_OPTIONS,
+  SESSION_LIFETIME_OPTIONS,
   DEFAULT_PATTERN_PRESETS,
   DEFAULT_SETTINGS,
 } = require('./constants');
@@ -38,6 +40,14 @@ const {
   isLivePreview,
   isInLivePreview,
   isNestedTableCellEditor,
+  normalizeGlobPattern,
+  normalizeGlobRules,
+  compileGlobToRegExp,
+  matchGlobPattern,
+  findMatchingGlobRule,
+  buildRuleExportPayload,
+  parseRuleImportPayload,
+  applyImportedRules,
 } = require('./utils');
 const {
   isTableDelimiterLine,
@@ -91,6 +101,7 @@ class MathPreviewControlPlugin extends Plugin {
     this.isLoaded = true;
     this.controllers = new Set();
     this.viewActionButtons = new WeakMap();
+    this.sessionOverrides = new Map();
     this.saveQueue = Promise.resolve();
     this.statusBarEl = null;
     this.settingTab = null;
@@ -143,6 +154,7 @@ class MathPreviewControlPlugin extends Plugin {
     }
     this.guardHintChipOwner = null;
     this.settingTab = null;
+    this.sessionOverrides?.clear();
     this.smartFieldCache?.clear();
     this.guardHintFieldCache?.clear();
     this.removeAllHeaderButtons();
@@ -287,6 +299,10 @@ class MathPreviewControlPlugin extends Plugin {
       ? raw.preferredOffMode
       : DEFAULT_SETTINGS.preferredOffMode;
 
+    const sessionOverrideLifetime = SESSION_LIFETIME_OPTIONS.has(raw.sessionOverrideLifetime)
+      ? raw.sessionOverrideLifetime
+      : DEFAULT_SETTINGS.sessionOverrideLifetime;
+
     const showStatusBar =
       typeof raw.showStatusBar === 'boolean'
         ? raw.showStatusBar
@@ -342,6 +358,12 @@ class MathPreviewControlPlugin extends Plugin {
       ? raw.tagMode
       : DEFAULT_SETTINGS.tagMode;
 
+    const globRulePrecedence = GLOB_PRECEDENCE_OPTIONS.has(raw.globRulePrecedence)
+      ? raw.globRulePrecedence
+      : DEFAULT_SETTINGS.globRulePrecedence;
+
+    const globRules = normalizeGlobRules(raw.globRules);
+
     const folderRules = {};
     if (raw.folderRules && typeof raw.folderRules === 'object') {
       for (const [rawPath, value] of Object.entries(raw.folderRules)) {
@@ -374,6 +396,7 @@ class MathPreviewControlPlugin extends Plugin {
       interfaceLanguage,
       defaultMode,
       preferredOffMode,
+      sessionOverrideLifetime,
       showStatusBar,
       headerButtonVisibility,
       guardSingleLineMath,
@@ -387,6 +410,8 @@ class MathPreviewControlPlugin extends Plugin {
       readFrontmatterProperty,
       disabledTags,
       tagMode,
+      globRulePrecedence,
+      globRules,
       folderRules,
       noteOverrides,
     };
@@ -407,6 +432,9 @@ class MathPreviewControlPlugin extends Plugin {
       interfaceLanguage: settingsObj.interfaceLanguage,
       defaultMode: settingsObj.defaultMode,
       preferredOffMode: settingsObj.preferredOffMode,
+      sessionOverrideLifetime: SESSION_LIFETIME_OPTIONS.has(settingsObj.sessionOverrideLifetime)
+        ? settingsObj.sessionOverrideLifetime
+        : DEFAULT_SETTINGS.sessionOverrideLifetime,
       showStatusBar: settingsObj.showStatusBar,
       headerButtonVisibility: settingsObj.headerButtonVisibility,
       guardSingleLineMath: settingsObj.guardSingleLineMath,
@@ -422,6 +450,10 @@ class MathPreviewControlPlugin extends Plugin {
       readFrontmatterProperty: settingsObj.readFrontmatterProperty,
       disabledTags: [...settingsObj.disabledTags].sort(),
       tagMode: settingsObj.tagMode,
+      globRulePrecedence: GLOB_PRECEDENCE_OPTIONS.has(settingsObj.globRulePrecedence)
+        ? settingsObj.globRulePrecedence
+        : DEFAULT_SETTINGS.globRulePrecedence,
+      globRules: normalizeGlobRules(settingsObj.globRules),
       folderRules: sortedFolders,
       noteOverrides: sortedOverrides,
     };
@@ -585,6 +617,33 @@ class MathPreviewControlPlugin extends Plugin {
         const available = file instanceof TFile && file.extension.toLowerCase() === 'md';
         if (!available) return false;
         if (!checking) void this.toggleCurrentNote(file);
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'toggle-math-preview-temporarily-for-current-note',
+      name: this.t('commandSessionTempToggle'),
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const available = file instanceof TFile && file.extension.toLowerCase() === 'md';
+        if (!available) return false;
+        if (!checking) this.toggleCurrentNoteTemporarily(file);
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'clear-temporary-math-preview-for-current-note',
+      name: this.t('commandClearSessionOverride'),
+      checkCallback: (checking) => {
+        const file = this.app.workspace.getActiveFile();
+        const available =
+          file instanceof TFile &&
+          file.extension.toLowerCase() === 'md' &&
+          this.sessionOverrides.has(file.path);
+        if (!available) return false;
+        if (!checking) this.clearSessionOverride(file);
         return true;
       },
     });
@@ -789,7 +848,8 @@ class MathPreviewControlPlugin extends Plugin {
   }
 
   populateNoteMathMenu(targetMenu, file, prefix = '') {
-    const resolved = this.resolveMathState(file);
+    const resolved = this.resolveMathStateWithChain(file);
+    const hasSession = this.sessionOverrides.has(file.path);
     const hasOverride = Object.prototype.hasOwnProperty.call(
       this.settings.noteOverrides,
       file.path,
@@ -810,6 +870,23 @@ class MathPreviewControlPlugin extends Plugin {
         subItem.setDisabled(true);
       }
     });
+
+    if (resolved.chain.length > 1) {
+      const chainText = this.formatInheritanceChain(resolved.chain);
+      targetMenu.addItem((subItem) => {
+        subItem
+          .setTitle(`${prefix}${this.t('menuInheritanceChain', { chain: chainText })}`)
+          .setIcon('git-branch');
+        if (Platform?.isMobile) {
+          subItem.onClick(() => {
+            new Notice(chainText);
+          });
+        } else {
+          subItem.setDisabled(true);
+        }
+      });
+    }
+
     if (!prefix) {
       targetMenu.addSeparator();
     }
@@ -823,12 +900,38 @@ class MathPreviewControlPlugin extends Plugin {
 
     for (const opt of noteOptions) {
       targetMenu.addItem((subItem) => {
-        const isActive = resolved.mode === opt.mode;
+        const isActive = !hasSession && resolved.mode === opt.mode;
         subItem
           .setTitle(`${prefix}${this.t(opt.key)}`)
           .setIcon(isActive ? 'check' : this.getModeIcon(opt.mode))
           .onClick(() => {
             void this.setNoteMode(file, opt.mode);
+          });
+      });
+    }
+
+    targetMenu.addSeparator();
+    const nextTempMode =
+      resolved.mode === 'enabled' ? this.settings.preferredOffMode : 'enabled';
+    targetMenu.addItem((subItem) => {
+      subItem
+        .setTitle(
+          `${prefix}${this.t('menuSessionTempToggle', { mode: this.getModeShortLabel(nextTempMode) })}`,
+        )
+        .setIcon('clock')
+        .onClick(() => {
+          this.setSessionMode(file, nextTempMode);
+        });
+    });
+
+    if (hasSession && resolved.inherited) {
+      const inheritedText = this.getResolvedReasonText(resolved.inherited);
+      targetMenu.addItem((subItem) => {
+        subItem
+          .setTitle(`${prefix}${this.t('menuClearSessionOverride', { inherited: inheritedText })}`)
+          .setIcon('rotate-ccw')
+          .onClick(() => {
+            this.clearSessionOverride(file);
           });
       });
     }
@@ -855,10 +958,14 @@ class MathPreviewControlPlugin extends Plugin {
     }
 
     if (hasOverride) {
+      const nextAfterNote =
+        resolved.chain.find((entry) => entry.source !== 'session' && entry.source !== 'note') ||
+        { source: 'default', detail: null };
+      const inheritedLabel = this.getResolvedReasonText(nextAfterNote);
       targetMenu.addSeparator();
       targetMenu.addItem((subItem) => {
         subItem
-          .setTitle(`${prefix}${this.t('menuResetNote')}`)
+          .setTitle(`${prefix}${this.t('menuResetNote', { inherited: inheritedLabel })}`)
           .setIcon('rotate-ccw')
           .onClick(() => {
             void this.resetNoteOverride(file);
@@ -975,7 +1082,10 @@ class MathPreviewControlPlugin extends Plugin {
       this.updateUiIndicators();
       void this.syncSettingsFromDiskIfChanged(false);
     }));
-    this.registerEvent(this.app.workspace.on('layout-change', () => this.updateUiIndicators()));
+    this.registerEvent(this.app.workspace.on('layout-change', () => {
+      this.pruneClosedSessionOverrides();
+      this.updateUiIndicators();
+    }));
     if (typeof window !== 'undefined') {
       this.registerDomEvent(window, 'focus', () => {
         void this.syncSettingsFromDiskIfChanged(true);
@@ -997,6 +1107,7 @@ class MathPreviewControlPlugin extends Plugin {
   }
 
   getResolvedReasonText(resolved) {
+    if (resolved.source === 'session') return this.t('reasonSession');
     if (resolved.source === 'note') return this.t('reasonNote');
     if (resolved.source === 'frontmatter') {
       return this.t('reasonFrontmatter', { detail: resolved.detail });
@@ -1004,23 +1115,37 @@ class MathPreviewControlPlugin extends Plugin {
     if (resolved.source === 'folder') {
       return this.t('reasonFolder', { detail: resolved.detail });
     }
+    if (resolved.source === 'glob') {
+      return this.t('reasonGlob', { detail: resolved.detail });
+    }
     if (resolved.source === 'tag') {
       return this.t('reasonTag', { detail: resolved.detail });
     }
     return this.t('reasonDefault');
   }
 
-  buildTooltipForFile(file) {
-    const resolved = this.resolveMathState(file);
-    const reason = this.getResolvedReasonText(resolved);
+  formatInheritanceChain(chain) {
+    if (!Array.isArray(chain) || chain.length === 0) return '';
+    return chain
+      .map((entry) => `${this.getResolvedReasonText(entry)} (${this.getModeShortLabel(entry.mode)})`)
+      .join(' → ');
+  }
 
-    return {
-      resolved,
-      tooltip: this.t('statusTooltip', {
-        mode: this.getModeLabel(resolved.mode),
-        reason,
-      }),
-    };
+  buildTooltipForFile(file) {
+    const resolved = this.resolveMathStateWithChain(file);
+    const reason = this.getResolvedReasonText(resolved);
+    const tooltip = resolved.inherited
+      ? this.t('statusTooltipInherited', {
+          mode: this.getModeLabel(resolved.mode),
+          reason,
+          inherited: this.getResolvedReasonText(resolved.inherited),
+        })
+      : this.t('statusTooltip', {
+          mode: this.getModeLabel(resolved.mode),
+          reason,
+        });
+
+    return { resolved, tooltip };
   }
 
   updateStatusBar() {
@@ -1035,11 +1160,13 @@ class MathPreviewControlPlugin extends Plugin {
     }
 
     const { resolved, tooltip } = this.buildTooltipForFile(file);
+    const isSession = resolved.source === 'session';
     this.statusBarEl.style.display = '';
     this.statusBarEl.setText(
-      this.t('statusBarPrefix', { mode: this.getModeShortLabel(resolved.mode) }),
+      `${this.t('statusBarPrefix', { mode: this.getModeShortLabel(resolved.mode) })}${isSession ? this.t('statusBarTempSuffix') : ''}`,
     );
     this.statusBarEl.toggleClass('is-math-disabled', resolved.mode !== 'enabled');
+    this.statusBarEl.toggleClass('is-session-override', isSession);
     this.statusBarEl.setAttribute('aria-label', tooltip);
     this.statusBarEl.setAttribute('title', tooltip);
   }
@@ -1082,6 +1209,7 @@ class MathPreviewControlPlugin extends Plugin {
       }
 
       const { resolved, tooltip } = this.buildTooltipForFile(file);
+      const isSession = resolved.source === 'session';
       const iconName = this.getModeIcon(resolved.mode);
 
       if (!buttonEl || !buttonEl.isConnected) {
@@ -1100,6 +1228,7 @@ class MathPreviewControlPlugin extends Plugin {
         setIcon(buttonEl, iconName);
       }
       buttonEl.toggleClass('is-math-disabled', resolved.mode !== 'enabled');
+      buttonEl.toggleClass('is-session-override', isSession);
       buttonEl.setAttribute('aria-label', tooltip);
       buttonEl.setAttribute('title', tooltip);
     }
@@ -1171,6 +1300,25 @@ class MathPreviewControlPlugin extends Plugin {
         }
         this.settings.folderRules = nextFolderRules;
 
+        if (this.sessionOverrides.size > 0) {
+          const nextSession = new Map();
+          for (const [path, value] of this.sessionOverrides.entries()) {
+            if (path === normalizedOld) {
+              if (normalizedNew.toLowerCase().endsWith('.md')) {
+                nextSession.set(normalizedNew, value);
+              }
+            } else if (oldPrefix && path.startsWith(oldPrefix)) {
+              const updated = normalizeVaultPath(`${normalizedNew}${path.slice(normalizedOld.length)}`);
+              if (updated.toLowerCase().endsWith('.md')) {
+                nextSession.set(updated, value);
+              }
+            } else {
+              nextSession.set(path, value);
+            }
+          }
+          this.sessionOverrides = nextSession;
+        }
+
         if (changed) {
           void this.persistData().catch((error) => {
             console.error(`[Math Preview Control] ${this.t('consoleRename')}`, error);
@@ -1187,6 +1335,7 @@ class MathPreviewControlPlugin extends Plugin {
         const normalizedDeleted = normalizeVaultPath(file.path);
         const prefix = normalizedDeleted === '/' ? '' : `${normalizedDeleted}/`;
         let changed = false;
+        let sessionChanged = false;
 
         for (const path of Object.keys(this.settings.noteOverrides)) {
           if (path === normalizedDeleted || (prefix && path.startsWith(prefix))) {
@@ -1202,13 +1351,22 @@ class MathPreviewControlPlugin extends Plugin {
           }
         }
 
+        for (const path of [...this.sessionOverrides.keys()]) {
+          if (path === normalizedDeleted || (prefix && path.startsWith(prefix))) {
+            this.sessionOverrides.delete(path);
+            sessionChanged = true;
+          }
+        }
+
         if (changed) {
           void this.persistData().catch((error) => {
             console.error(`[Math Preview Control] ${this.t('consoleDelete')}`, error);
           });
+          this.refreshSettingTabIfVisible();
+        }
+        if (changed || sessionChanged) {
           this.refreshAllEditors();
           this.updateUiIndicators();
-          this.refreshSettingTabIfVisible();
         }
       }),
     );
@@ -1374,64 +1532,85 @@ class MathPreviewControlPlugin extends Plugin {
     return parseFrontmatterMathMode(rawValue);
   }
 
-  resolveMathState(file) {
+  resolveMathStateWithChain(file) {
+    const defaultMode = isValidMode(this.settings?.defaultMode)
+      ? this.settings.defaultMode
+      : 'enabled';
+
     if (!(file instanceof TFile)) {
-      return { mode: 'enabled', disabled: false, source: 'default', detail: null };
+      const fallback = { mode: 'enabled', source: 'default', detail: null };
+      return {
+        mode: 'enabled',
+        disabled: false,
+        source: 'default',
+        detail: null,
+        chain: [fallback],
+        inherited: null,
+      };
     }
 
-    const noteRule = this.settings.noteOverrides[file.path];
+    const chain = [];
+
+    const sessionMode = this.sessionOverrides?.get(file.path);
+    if (isValidMode(sessionMode)) {
+      chain.push({ mode: sessionMode, source: 'session', detail: file.path });
+    }
+
+    const noteRule = this.settings.noteOverrides?.[file.path];
     if (isValidMode(noteRule)) {
-      return {
-        mode: noteRule,
-        disabled: noteRule !== 'enabled',
-        source: 'note',
-        detail: file.path,
-      };
+      chain.push({ mode: noteRule, source: 'note', detail: file.path });
     }
 
     const frontmatterMode = this.getFrontmatterMathMode(file);
     if (isValidMode(frontmatterMode)) {
-      return {
-        mode: frontmatterMode,
-        disabled: frontmatterMode !== 'enabled',
-        source: 'frontmatter',
-        detail: 'math-preview',
-      };
+      chain.push({ mode: frontmatterMode, source: 'frontmatter', detail: 'math-preview' });
     }
 
+    let folderEntry = null;
     const ancestors = getAncestorFolderPaths(file.path);
     for (const folderPath of ancestors) {
-      const folderRule = this.settings.folderRules[folderPath];
+      const folderRule = this.settings.folderRules?.[folderPath];
       if (isValidMode(folderRule)) {
-        return {
-          mode: folderRule,
-          disabled: folderRule !== 'enabled',
-          source: 'folder',
-          detail: folderPath,
-        };
+        folderEntry = { mode: folderRule, source: 'folder', detail: folderPath };
+        break;
       }
+    }
+
+    const matchedGlob = findMatchingGlobRule(file.path, this.settings.globRules);
+    const globEntry = matchedGlob
+      ? { mode: matchedGlob.mode, source: 'glob', detail: matchedGlob.pattern }
+      : null;
+
+    if (this.settings.globRulePrecedence === 'before-folder') {
+      if (globEntry) chain.push(globEntry);
+      if (folderEntry) chain.push(folderEntry);
+    } else {
+      if (folderEntry) chain.push(folderEntry);
+      if (globEntry) chain.push(globEntry);
     }
 
     const matchedTag = this.findMatchingDisabledTag(file);
     if (matchedTag) {
       const tagMode = isValidOffMode(this.settings.tagMode) ? this.settings.tagMode : 'disabled';
-      return {
-        mode: tagMode,
-        disabled: true,
-        source: 'tag',
-        detail: `#${matchedTag}`,
-      };
+      chain.push({ mode: tagMode, source: 'tag', detail: `#${matchedTag}` });
     }
 
-    const defaultMode = isValidMode(this.settings.defaultMode)
-      ? this.settings.defaultMode
-      : 'enabled';
+    chain.push({ mode: defaultMode, source: 'default', detail: null });
+
+    const active = chain[0];
+    const inherited = chain.length > 1 ? chain[1] : null;
     return {
-      mode: defaultMode,
-      disabled: defaultMode !== 'enabled',
-      source: 'default',
-      detail: null,
+      mode: active.mode,
+      disabled: active.mode !== 'enabled',
+      source: active.source,
+      detail: active.detail,
+      chain,
+      inherited,
     };
+  }
+
+  resolveMathState(file) {
+    return this.resolveMathStateWithChain(file);
   }
 
   createEditorExtensions() {
@@ -2389,6 +2568,62 @@ class MathPreviewControlPlugin extends Plugin {
     for (const controller of this.controllers) controller.scheduleRefresh();
   }
 
+  setSessionMode(file, nextMode) {
+    if (!(file instanceof TFile) || !isValidMode(nextMode)) return;
+    this.sessionOverrides.set(file.path, nextMode);
+    this.refreshEditorsForFile(file);
+    this.updateUiIndicators();
+    new Notice(
+      this.t('noticeSessionTempSet', {
+        name: file.basename,
+        mode: this.getModeLabel(nextMode),
+      }),
+    );
+  }
+
+  toggleCurrentNoteTemporarily(file) {
+    if (!(file instanceof TFile)) return;
+    const resolved = this.resolveMathState(file);
+    const nextMode =
+      resolved.mode === 'enabled' ? this.settings.preferredOffMode : 'enabled';
+    this.setSessionMode(file, nextMode);
+  }
+
+  clearSessionOverride(file) {
+    if (!(file instanceof TFile) || !this.sessionOverrides.has(file.path)) return;
+    this.sessionOverrides.delete(file.path);
+    const nextResolved = this.resolveMathStateWithChain(file);
+    this.refreshEditorsForFile(file);
+    this.updateUiIndicators();
+    new Notice(
+      this.t('noticeSessionTempCleared', {
+        name: file.basename,
+        inherited: this.getResolvedReasonText(nextResolved),
+      }),
+    );
+  }
+
+  pruneClosedSessionOverrides() {
+    if (this.sessionOverrides.size === 0) return;
+    if (this.settings?.sessionOverrideLifetime === 'until-restart') return;
+    const openPaths = new Set();
+    const leaves = this.app?.workspace?.getLeavesOfType?.('markdown') || [];
+    for (const leaf of leaves) {
+      const path = leaf.view?.file?.path;
+      if (typeof path === 'string' && path) openPaths.add(path);
+    }
+    let removed = false;
+    for (const path of [...this.sessionOverrides.keys()]) {
+      if (!openPaths.has(path)) {
+        this.sessionOverrides.delete(path);
+        removed = true;
+      }
+    }
+    if (removed) {
+      this.updateUiIndicators();
+    }
+  }
+
   async toggleCurrentNote(file) {
     const resolved = this.resolveMathState(file);
     const nextMode =
@@ -2400,8 +2635,11 @@ class MathPreviewControlPlugin extends Plugin {
     if (!isValidMode(nextMode)) return;
     const hadPrevious = Object.prototype.hasOwnProperty.call(this.settings.noteOverrides, file.path);
     const previousValue = this.settings.noteOverrides[file.path];
+    const hadSession = this.sessionOverrides.has(file.path);
+    const previousSession = this.sessionOverrides.get(file.path);
 
     this.settings.noteOverrides[file.path] = nextMode;
+    if (hadSession) this.sessionOverrides.delete(file.path);
 
     try {
       await this.persistData();
@@ -2417,11 +2655,103 @@ class MathPreviewControlPlugin extends Plugin {
     } catch (error) {
       if (hadPrevious) this.settings.noteOverrides[file.path] = previousValue;
       else delete this.settings.noteOverrides[file.path];
+      if (hadSession) this.sessionOverrides.set(file.path, previousSession);
       this.refreshEditorsForFile(file);
       this.updateUiIndicators();
       this.refreshSettingTabIfVisible();
       console.error(`[Math Preview Control] ${this.t('consoleToggle')}`, error);
       new Notice(`Math Preview Control: ${this.t('noticeToggleError', { name: file.basename })}`);
+    }
+  }
+
+  async addOrUpdateGlobRule(rawPattern, mode) {
+    const pattern = normalizeGlobPattern(rawPattern);
+    if (!pattern || !isValidMode(mode)) return;
+    const previous = [...(this.settings.globRules || [])];
+    const lower = pattern.toLowerCase();
+    const idx = previous.findIndex((entry) => entry.pattern.toLowerCase() === lower);
+    const next = [...previous];
+    if (idx >= 0) {
+      next[idx] = { pattern, mode };
+    } else {
+      next.push({ pattern, mode });
+    }
+    this.settings.globRules = normalizeGlobRules(next);
+
+    try {
+      await this.persistData();
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      new Notice(
+        this.t('noticeGlobRuleSaved', {
+          pattern,
+          mode: this.getModeLabel(mode),
+        }),
+      );
+    } catch (error) {
+      this.settings.globRules = previous;
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      console.error(`[Math Preview Control] ${this.t('consoleSettings')}`, error);
+      new Notice(`Math Preview Control: ${this.t('noticeSaveError')}`);
+    }
+  }
+
+  async removeGlobRule(pattern) {
+    const normalized = normalizeGlobPattern(pattern);
+    if (!normalized) return;
+    const previous = [...(this.settings.globRules || [])];
+    const lower = normalized.toLowerCase();
+    const next = previous.filter((entry) => entry.pattern.toLowerCase() !== lower);
+    if (next.length === previous.length) return;
+    this.settings.globRules = next;
+
+    try {
+      await this.persistData();
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      new Notice(this.t('noticeGlobRuleRemoved', { pattern: normalized }));
+    } catch (error) {
+      this.settings.globRules = previous;
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      console.error(`[Math Preview Control] ${this.t('consoleSettings')}`, error);
+      new Notice(`Math Preview Control: ${this.t('noticeSaveError')}`);
+    }
+  }
+
+  async importRulesSnapshot(imported, options = {}) {
+    const strategy = options.strategy === 'replace' ? 'replace' : 'merge';
+    const includeSmartGuard = Boolean(options.includeSmartGuard);
+    const previous = this.normalizeSettingsData(this.buildSettingsSnapshot(this.settings));
+    const merged = applyImportedRules(this.settings, imported, {
+      strategy,
+      includeSmartGuard,
+    });
+    this.settings = this.normalizeSettingsData(merged);
+
+    try {
+      await this.persistData();
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      const strategyLabel = this.t(
+        strategy === 'replace' ? 'jsonStrategyReplace' : 'jsonStrategyMerge',
+      );
+      new Notice(this.t('noticeJsonImported', { strategy: strategyLabel }));
+      return true;
+    } catch (error) {
+      this.settings = previous;
+      this.refreshAllEditors();
+      this.updateUiIndicators();
+      this.refreshSettingTabIfVisible();
+      console.error(`[Math Preview Control] ${this.t('consoleSettings')}`, error);
+      new Notice(`Math Preview Control: ${this.t('noticeSaveError')}`);
+      return false;
     }
   }
 
@@ -2611,4 +2941,12 @@ module.exports._internals = {
   isDescendantPath,
   parseTagList,
   parseCustomIgnorePatterns,
+  normalizeGlobPattern,
+  normalizeGlobRules,
+  compileGlobToRegExp,
+  matchGlobPattern,
+  findMatchingGlobRule,
+  buildRuleExportPayload,
+  parseRuleImportPayload,
+  applyImportedRules,
 };

@@ -575,3 +575,116 @@
 .mpc-audit-buttons {
   margin-top: 0;
 }
+
+/* v1.7: Session temporary toggle badge, Rules search/filter toolbar & JSON modal */
+
+.status-bar-item.mpc-status-bar-item.is-session-override {
+  font-style: italic;
+}
+
+.view-action.mpc-header-action.is-session-override {
+  outline: 1px dashed var(--text-accent);
+  outline-offset: -2px;
+}
+
+.mpc-rules-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-m, 8px);
+  border: 1px solid var(--background-modifier-border);
+  background-color: var(--background-secondary);
+}
+
+.mpc-rules-search-input {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+
+.mpc-rules-mode-filter {
+  flex: 0 0 auto;
+}
+
+.mpc-rules-json-btn {
+  flex: 0 0 auto;
+}
+
+.mpc-json-modal {
+  width: min(640px, 92vw);
+}
+
+.mpc-json-tabs {
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+}
+
+.mpc-json-textarea {
+  width: 100%;
+  min-height: 180px;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller, 12px);
+  line-height: 1.45;
+  resize: vertical;
+  margin: 8px 0;
+}
+
+.mpc-json-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+  cursor: pointer;
+}
+
+.mpc-json-checkbox-row.is-hidden {
+  display: none;
+}
+
+.mpc-json-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.mpc-json-file-input {
+  display: none;
+}
+
+.mpc-json-strategy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: var(--font-ui-small);
+}
+
+.mpc-json-status {
+  padding: 6px 10px;
+  border-radius: var(--radius-s, 4px);
+  font-size: var(--font-ui-smaller, 12px);
+  background-color: var(--background-secondary);
+  color: var(--text-muted);
+  margin: 6px 0;
+}
+
+.mpc-json-status.is-valid {
+  color: var(--text-success, var(--text-accent));
+  background-color: var(--background-secondary-alt, var(--background-secondary));
+}
+
+.mpc-json-status.is-error {
+  color: var(--text-error);
+  background-color: var(--background-modifier-error-hover, rgba(220, 38, 38, 0.12));
+}
+
+.mpc-json-buttons {
+  margin-top: 12px;
+}

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.0 - 2026-12-09
+
+- Add **Settings Tab Rule Search, Mode Filter & Rule JSON Export/Import** under **Settings → Rules & Overrides**:
+  - Search across tag rules, file/path pattern (Glob) rules, folder rules, and per-note overrides in real time, and filter by mode (**All**, **On**, **Off**, **Tables only**, **Inline only**) without losing search input focus.
+  - Open **Export / Import JSON** to copy or download your rule set as `.json` (with an optional checkbox to also include Smart Guard exception patterns & presets, unchecked by default) and import via file picker or pasted JSON with live validation and **Merge (recommended)** or **Replace** mode.
+- Add **Session-Only Temporary Toggle (`data.json` unsaved)** and **Rule Inheritance Chain + One-Click Revert**:
+  - Toggle the current note temporarily without writing to `data.json` via the Command Palette (**Toggle Math Preview Temporarily for Current Note (Session Only)** / **Clear Temporary Session Override**) or the status bar / File Explorer **Math Preview** menu.
+  - Configure **Temporary toggle lifetime** under **Settings → General**: **Revert when note tab closes (default)** or **Keep until Obsidian restarts**.
+  - View the full **inheritance chain** (e.g., `temporary (session only) → folder rule: Daily → vault default`) in the note menu and tooltips, and revert temporary or per-note overrides to the inherited rule in one click.
+- Add **File / Path Pattern (Glob) Rules** under **Settings → Rules & Overrides**:
+  - Match notes by filename or path patterns without folders or tags (supports `*`, `**`, `?`; e.g., `Daily/*`, `*-changelog.md`, `Docs/**/*.md`). First matching rule wins.
+  - Configure **Folder vs. file/path pattern priority** (`Folder rule wins` default or `File/path pattern wins`).
+- Expand unit tests (`scripts/test-internals.mjs`) to cover Glob matching, JSON export/import validation and Merge/Replace strategies, and `resolveMathStateWithChain` inheritance precedence.
+
 ## 1.6.0 - 2026-12-04
 
 - Add **Safe Copy for External Sharing** commands (zero note modification):
