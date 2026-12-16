@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.2 - 2026-12-16
+
+- Add automated GitHub Release workflow (`.github/workflows/release.yml`) so version tags automatically build and attach `main.js`, `manifest.json`, and `styles.css` as release assets.
+- Re-release `1.7.1` improvements with all required Obsidian Community Plugin release assets attached automatically.
+
 ## 1.7.1 - 2026-12-16
 
 - **Bug fixes**:
