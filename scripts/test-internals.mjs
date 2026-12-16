@@ -20,6 +20,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
       Notice: class Notice {},
       Modal: class Modal {},
       Menu: class Menu {},
+      MarkdownView: class MarkdownView {},
       TFile: StubTFile,
       TFolder: class TFolder {},
       Platform: { isMobile: false },
@@ -58,6 +59,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 
 const require = createRequire(import.meta.url);
 const MathPreviewControlPlugin = require('../src/main.js');
+const { createMathPreviewField } = require('../src/widgets.js');
 const { _internals } = MathPreviewControlPlugin;
 Module._load = originalLoad;
 
@@ -682,6 +684,185 @@ test('resolveMathStateWithChain honors session, note, frontmatter, configurable 
     res3.chain.map((c) => c.source),
     ['session', 'note', 'glob', 'folder', 'tag', 'default'],
   );
+});
+
+// 10. Bug-fix regression tests (inline $$...$$, blockquote code fences, session pruning)
+test('findInlineDisplayMath and findMathAtPosition support mid-line $$...$$ while skipping code spans and standalone blocks', () => {
+  const md = [
+    'Inline display $$E = mc^2$$ and `$$not_math$$` and $$a + b$$.',
+    '$$x^2 + y^2$$',
+    '```tex',
+    'Mid $$ignored$$ in fence',
+    '```',
+  ].join('\n');
+  const doc = makeDoc(md);
+  const blocks = _internals.findDisplayMathBlocks(doc);
+  assert.equal(blocks.length, 1);
+
+  const inlineDisplays = _internals.findInlineDisplayMath(doc, blocks);
+  assert.deepEqual(
+    inlineDisplays.map((m) => m.tex),
+    ['E = mc^2', 'a + b'],
+  );
+  assert.equal(inlineDisplays[0].display, true);
+  assert.equal(inlineDisplays[0].isInlineDisplay, true);
+
+  const hit = _internals.findMathAtPosition(doc, md.indexOf('E = mc^2') + 2, {
+    allowBlock: true,
+    allowInline: false,
+  });
+  assert.equal(hit?.tex, 'E = mc^2');
+  assert.equal(hit?.display, true);
+});
+
+test('findNonTableInlineMath, findInlineDisplayMath, and findGuardedNonMathHints ignore fenced code inside blockquotes/callouts', () => {
+  const md = [
+    '> [!tip] Shell example',
+    '> ```sh',
+    '> echo $HOME and $x^2$ and $$a+b$$',
+    '> ```',
+    '> Outside fence: $y^2$ and $19/mo',
+  ].join('\n');
+  const doc = makeDoc(md);
+  const blocks = _internals.findDisplayMathBlocks(doc);
+
+  const inlineMath = _internals.findNonTableInlineMath(doc, blocks, true);
+  assert.deepEqual(
+    inlineMath.map((m) => m.tex),
+    ['y^2'],
+  );
+
+  const inlineDisplays = _internals.findInlineDisplayMath(doc, blocks);
+  assert.equal(inlineDisplays.length, 0);
+
+  const hints = _internals.findGuardedNonMathHints(doc, blocks);
+  assert.deepEqual(
+    hints.map((h) => [md.slice(h.from, h.to), h.reason]),
+    [['$19/mo', 'currency']],
+  );
+});
+
+test('pruneClosedSessionOverrides removes navigated-away notes under until-tab-close and preserves under until-restart', () => {
+  const plugin = Object.create(MathPreviewControlPlugin.prototype);
+  plugin.sessionOverrides = new Map([
+    ['NoteA.md', 'disabled'],
+    ['NoteB.md', 'tables-only'],
+  ]);
+  plugin.settings = { sessionOverrideLifetime: 'until-tab-close' };
+  plugin.updateUiIndicators = () => {};
+  plugin.app = {
+    workspace: {
+      getLeavesOfType: () => [{ view: { file: { path: 'NoteB.md' } } }],
+    },
+  };
+
+  plugin.pruneClosedSessionOverrides();
+  assert.equal(plugin.sessionOverrides.has('NoteA.md'), false);
+  assert.equal(plugin.sessionOverrides.has('NoteB.md'), true);
+
+  plugin.sessionOverrides.set('NoteA.md', 'disabled');
+  plugin.settings.sessionOverrideLifetime = 'until-restart';
+  plugin.pruneClosedSessionOverrides();
+  assert.equal(plugin.sessionOverrides.has('NoteA.md'), true);
+});
+
+// 11. Step 3 tests: Callout Smart Math Guard & large-document scan caching
+test('findCalloutMathNearLine classifies false-positive inline $ and preserves inline $$ order', () => {
+  const md = [
+    '> [!info] Pricing & Formulas',
+    '> Costs $10~$20 per seat.',
+    '> Custom $emit/$props plus $x^2$.',
+    '> Inline display $$a + b$$ before block:',
+    '> $$',
+    '> c^2 = a^2 + b^2',
+    '> $$',
+  ].join('\n');
+  const parsed = _internals.findCalloutMathNearLine(makeDoc(md), 2, ['$emit', '$props']);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.blocks, ['$$a + b$$', '$$\nc^2 = a^2 + b^2\n$$']);
+  assert.equal(parsed.inlineDetails.length, 3);
+  assert.equal(parsed.inlineDetails[0].isFalsePositive, true);
+  assert.equal(parsed.inlineDetails[1].isFalsePositive, true);
+  assert.equal(parsed.inlineDetails[2].raw, '$x^2$');
+  assert.equal(parsed.inlineDetails[2].isFalsePositive, false);
+});
+
+test('createMathPreviewField caches document scan across selection-only updates', () => {
+  const md = 'Intro text without math.\nFormula $x^2$ and block:\n$$E = mc^2$$';
+  const baseDoc = makeDoc(md);
+  let lineReadCount = 0;
+  const instrumentedDoc = {
+    length: baseDoc.length,
+    lines: baseDoc.lines,
+    line(n) {
+      lineReadCount += 1;
+      return baseDoc.line(n);
+    },
+    lineAt(pos) {
+      return baseDoc.lineAt(pos);
+    },
+  };
+
+  const fieldSpec = createMathPreviewField(true, true);
+  const makeState = (pos) => ({
+    doc: instrumentedDoc,
+    selection: { ranges: [{ from: pos, to: pos }] },
+    field: () => true,
+  });
+
+  const s0 = makeState(0);
+  const v0 = fieldSpec.create(s0);
+  assert.ok(lineReadCount > 0);
+  const readsAfterCreate = lineReadCount;
+  assert.equal(v0.decorations.length, 2);
+
+  // Moving cursor on plain text: zero doc scans AND exact same decorations reference.
+  const s1 = makeState(5);
+  const v1 = fieldSpec.update(v0, { docChanged: false, selection: s1.selection, startState: s0, state: s1 });
+  assert.equal(lineReadCount, readsAfterCreate);
+  assert.equal(v1, v0);
+
+  // Moving cursor into $x^2$: zero doc scans, decorations drop from 2 to 1.
+  const mathPos = md.indexOf('$x^2$') + 2;
+  const s2 = makeState(mathPos);
+  const v2 = fieldSpec.update(v1, { docChanged: false, selection: s2.selection, startState: s1, state: s2 });
+  assert.equal(lineReadCount, readsAfterCreate);
+  assert.equal(v2.decorations.length, 1);
+
+  // Document change triggers a fresh scan.
+  const v3 = fieldSpec.update(v2, { docChanged: true, selection: s2.selection, startState: s2, state: s2 });
+  assert.ok(lineReadCount > readsAfterCreate);
+  assert.equal(v3.decorations.length, 1);
+});
+
+test('findGuardedNonMathHintAtPosition fast-paths non-dollar lines and skips fenced/table/block contexts', () => {
+  const md = [
+    '---',
+    'cost: $99/mo',
+    '---',
+    'Plain line without any dollar sign.',
+    '```sh',
+    'echo $HOME',
+    '```',
+    '| Col | Val |',
+    '| --- | --- |',
+    '| Price | $19/mo |',
+    '$$',
+    'x + $1',
+    '$$',
+    'Real hint: $19/mo and valid $x^2$.',
+  ].join('\n');
+  const doc = makeDoc(md);
+
+  assert.equal(_internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('Plain line') + 3), null);
+  assert.equal(_internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('$99/mo') + 2), null);
+  assert.equal(_internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('$HOME') + 2), null);
+  assert.equal(_internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('| $19/mo') + 4), null);
+  assert.equal(_internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('$1') + 1), null);
+  assert.equal(_internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('$x^2$') + 2), null);
+
+  const hit = _internals.findGuardedNonMathHintAtPosition(doc, md.indexOf('Real hint: $19/mo') + 13);
+  assert.equal(hit?.reason, 'currency');
 });
 
 console.log(`All ${passed} unit tests passed.`);

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.1 - 2026-12-16
+
+- **Bug fixes**:
+  - Resolve Live Preview math widget click positions dynamically via `view.posAtDOM()` so editing lines above a widget never moves the cursor to a stale offset.
+  - Render mid-line display math (`$$...$$`) under Smart Math Guard and **Inline only** mode, including hover/cursor popover support.
+  - Ignore fenced code blocks inside blockquotes and Callouts (`> \`\`\``) during table, inline math, inline display math, and Smart Guard hint scanning.
+  - Prune temporary session overrides on `active-leaf-change` and `file-open` when **Revert when note tab closes** is active, including when navigating away within the same tab.
+  - Preserve scroll position in the **Note `$` Audit** modal across re-renders, and reset the JSON file input in **Export / Import JSON** so the same file can be re-selected.
+  - Replace deprecated `workspace.activeLeaf` with `workspace.getActiveViewOfType(MarkdownView)`, localize static LaTeX syntax warning tooltips on rendered widgets, and remove redundant settings tab re-renders.
+- **Callout Smart Math Guard & large-document performance**:
+  - Apply **Smart Pattern Filter** (including custom `$` prefixes and preset packs) consistently inside Live Preview **Callout widgets** (`.cm-callout`) in **On** and **Tables only** modes, and preserve document order for mid-line `$$...$$` inside Callouts.
+  - Cache document math scans inside the CodeMirror 6 preview `StateField` so selection-only cursor movement performs zero full-document rescans and reuses existing decorations when the cursor stays outside math spans.
+  - Eliminate duplicate table-line scans, optimize block-overlap checks from `O(N × B)` to `O(N + B)`, and add an `O(1)` non-`$` fast path for cursor guard-hint lookups.
+- **Architecture, CI & tests**:
+  - Extract the CodeMirror 6 controller (`src/controller.js`) and table/callout DOM synchronization (`src/dom-sync.js`) from `src/main.js`, update `CONTRIBUTING.md`, and add GitHub Actions CI (`.github/workflows/ci.yml`).
+  - Expand unit tests (`scripts/test-internals.mjs`) to 29 tests covering all regression fixes, Callout Smart Guard, and scan caching.
+
 ## 1.7.0 - 2026-12-09
 
 - Add **Settings Tab Rule Search, Mode Filter & Rule JSON Export/Import** under **Settings → Rules & Overrides**:

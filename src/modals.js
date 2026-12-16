@@ -246,6 +246,7 @@ class NoteDollarAuditModal extends Modal {
 
   renderBody() {
     const { contentEl } = this;
+    const prevScrollTop = contentEl.querySelector('.mpc-audit-list')?.scrollTop ?? 0;
     contentEl.empty();
 
     contentEl.createEl('h2', {
@@ -385,6 +386,10 @@ class NoteDollarAuditModal extends Modal {
 
         this.renderLineSnippet(bodyEl, item, isChecked);
       }
+    }
+
+    if (prevScrollTop > 0) {
+      listEl.scrollTop = prevScrollTop;
     }
 
     // Footer buttons
@@ -612,6 +617,7 @@ class RuleImportExportModal extends Modal {
     textarea.addEventListener('input', validateAndRefresh);
     fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0];
+      fileInput.value = '';
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {

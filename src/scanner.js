@@ -407,8 +407,9 @@ function findTableLineNumbers(doc) {
   let fenceLen = 0;
 
   while (lineNo <= totalLines) {
-    const trimmed = doc.line(lineNo).text.trim();
-    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    const rawTrimmed = doc.line(lineNo).text.trim();
+    const fenceTrimmed = stripBlockquotePrefix(doc.line(lineNo).text).content.trim();
+    const fenceMatch = fenceTrimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
       if (!inFence) {
@@ -418,7 +419,7 @@ function findTableLineNumbers(doc) {
         lineNo += 1;
         continue;
       }
-      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+      if (marker[0] === fenceChar && marker.length >= fenceLen && fenceTrimmed === marker) {
         inFence = false;
         fenceChar = '';
         fenceLen = 0;
@@ -430,7 +431,7 @@ function findTableLineNumbers(doc) {
     if (
       !inFence &&
       lineNo > 1 &&
-      isTableDelimiterLine(trimmed) &&
+      isTableDelimiterLine(rawTrimmed) &&
       isTableCandidateLine(doc.line(lineNo - 1).text)
     ) {
       tableLines.add(lineNo - 1);
@@ -456,8 +457,9 @@ function findNonTableInlineMath(
   useSmartFilter,
   customPatterns = [],
   presets = DEFAULT_PATTERN_PRESETS,
+  precomputedTableLines = null,
 ) {
-  const tableLines = findTableLineNumbers(doc);
+  const tableLines = precomputedTableLines || findTableLineNumbers(doc);
   const matches = [];
   const totalLines = doc.lines;
   let lineNo = 1;
@@ -474,10 +476,11 @@ function findNonTableInlineMath(
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let blockIdx = 0;
 
   while (lineNo <= totalLines) {
     const line = doc.line(lineNo);
-    const trimmed = line.text.trim();
+    const trimmed = stripBlockquotePrefix(line.text).content.trim();
 
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
@@ -498,12 +501,129 @@ function findNonTableInlineMath(
       }
     }
 
-    if (!inFence && !tableLines.has(lineNo)) {
-      const insideBlock = blockRanges.some(
-        (b) => line.from <= b.to && line.to >= b.from,
-      );
+    if (!inFence && !tableLines.has(lineNo) && line.text.includes('$')) {
+      while (blockIdx < blockRanges.length && blockRanges[blockIdx].to < line.from) {
+        blockIdx += 1;
+      }
+      const insideBlock =
+        blockIdx < blockRanges.length && blockRanges[blockIdx].from <= line.to;
       if (!insideBlock) {
         for (const m of findInlineMathInLine(line.text, line.from, useSmartFilter, customPatterns, presets)) {
+          matches.push(m);
+        }
+      }
+    }
+
+    lineNo += 1;
+  }
+
+  return matches;
+}
+
+function findInlineDisplayMathInLine(lineText, lineFrom) {
+  if (typeof lineText !== 'string' || !lineText.includes('$$')) return [];
+  const matches = [];
+  let i = 0;
+
+  while (i < lineText.length - 1) {
+    const ch = lineText[i];
+
+    // Skip inline code spans (`...`).
+    if (ch === '`' && !isEscaped(lineText, i)) {
+      let ticks = 1;
+      while (i + ticks < lineText.length && lineText[i + ticks] === '`') ticks += 1;
+      const closeIndex = lineText.indexOf('`'.repeat(ticks), i + ticks);
+      if (closeIndex !== -1) {
+        i = closeIndex + ticks;
+        continue;
+      }
+    }
+
+    if (ch === '$' && lineText[i + 1] === '$' && !isEscaped(lineText, i)) {
+      let j = i + 2;
+      let foundClose = -1;
+      while (j < lineText.length - 1) {
+        if (lineText[j] === '$' && lineText[j + 1] === '$' && !isEscaped(lineText, j)) {
+          foundClose = j;
+          break;
+        }
+        j += 1;
+      }
+      if (foundClose !== -1) {
+        const tex = lineText.slice(i + 2, foundClose).trim();
+        if (tex.length > 0) {
+          matches.push({
+            from: lineFrom + i,
+            to: lineFrom + foundClose + 2,
+            tex,
+            display: true,
+            isInlineDisplay: true,
+          });
+        }
+        i = foundClose + 2;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  return matches;
+}
+
+function findInlineDisplayMath(doc, blockRanges = [], precomputedTableLines = null) {
+  const tableLines = precomputedTableLines || findTableLineNumbers(doc);
+  const matches = [];
+  const totalLines = doc.lines;
+  let lineNo = 1;
+
+  if (totalLines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let j = 2; j <= totalLines; j += 1) {
+      if (doc.line(j).text.trim() === '---') {
+        lineNo = j + 1;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let blockIdx = 0;
+
+  while (lineNo <= totalLines) {
+    const line = doc.line(lineNo);
+    const trimmed = stripBlockquotePrefix(line.text).content.trim();
+
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        lineNo += 1;
+        continue;
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        lineNo += 1;
+        continue;
+      }
+    }
+
+    if (!inFence && !tableLines.has(lineNo) && line.text.includes('$$')) {
+      while (blockIdx < blockRanges.length && blockRanges[blockIdx].to < line.from) {
+        blockIdx += 1;
+      }
+      const insideBlock =
+        blockIdx < blockRanges.length && blockRanges[blockIdx].from <= line.to;
+      if (!insideBlock) {
+        for (const m of findInlineDisplayMathInLine(line.text, line.from)) {
           matches.push(m);
         }
       }
@@ -552,13 +672,44 @@ function findDollarHintSpanInLine(lineText, dollarIndex, reason) {
   return { start, end };
 }
 
+function findGuardedNonMathHintsInLine(
+  line,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
+  const hints = [];
+  const protectedRanges = findProtectedInlineRangesInLine(
+    line.text,
+    line.from,
+    customPatterns,
+    presets,
+  );
+  let lastEnd = -1;
+  for (let idx = 0; idx < line.text.length; idx += 1) {
+    if (line.text[idx] !== '$') continue;
+    if (isEscaped(line.text, idx)) continue;
+    const globalPos = line.from + idx;
+    if (protectedRanges.some((r) => globalPos >= r.from && globalPos < r.to)) continue;
+    const reason = classifyNonMathDollarReason(line.text, idx, customPatterns, presets);
+    const { start, end } = findDollarHintSpanInLine(line.text, idx, reason);
+    const from = Math.max(line.from + start, lastEnd);
+    const to = Math.max(from + 1, line.from + end);
+    if (to > from && to <= line.to) {
+      hints.push({ from, to, reason });
+      lastEnd = to;
+    }
+  }
+  return hints;
+}
+
 function findGuardedNonMathHints(
   doc,
   blockRanges,
   customPatterns = [],
   presets = DEFAULT_PATTERN_PRESETS,
+  precomputedTableLines = null,
 ) {
-  const tableLines = findTableLineNumbers(doc);
+  const tableLines = precomputedTableLines || findTableLineNumbers(doc);
   const hints = [];
   const totalLines = doc.lines;
   let lineNo = 1;
@@ -575,10 +726,11 @@ function findGuardedNonMathHints(
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let blockIdx = 0;
 
   while (lineNo <= totalLines) {
     const line = doc.line(lineNo);
-    const trimmed = line.text.trim();
+    const trimmed = stripBlockquotePrefix(line.text).content.trim();
 
     const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
     if (fenceMatch) {
@@ -600,30 +752,14 @@ function findGuardedNonMathHints(
     }
 
     if (!inFence && !tableLines.has(lineNo) && line.text.includes('$')) {
-      const insideBlock = blockRanges.some(
-        (b) => line.from <= b.to && line.to >= b.from,
-      );
+      while (blockIdx < blockRanges.length && blockRanges[blockIdx].to < line.from) {
+        blockIdx += 1;
+      }
+      const insideBlock =
+        blockIdx < blockRanges.length && blockRanges[blockIdx].from <= line.to;
       if (!insideBlock) {
-        const protectedRanges = findProtectedInlineRangesInLine(
-          line.text,
-          line.from,
-          customPatterns,
-          presets,
-        );
-        let lastEnd = -1;
-        for (let idx = 0; idx < line.text.length; idx += 1) {
-          if (line.text[idx] !== '$') continue;
-          if (isEscaped(line.text, idx)) continue;
-          const globalPos = line.from + idx;
-          if (protectedRanges.some((r) => globalPos >= r.from && globalPos < r.to)) continue;
-          const reason = classifyNonMathDollarReason(line.text, idx, customPatterns, presets);
-          const { start, end } = findDollarHintSpanInLine(line.text, idx, reason);
-          const from = Math.max(line.from + start, lastEnd);
-          const to = Math.max(from + 1, line.from + end);
-          if (to > from && to <= line.to) {
-            hints.push({ from, to, reason });
-            lastEnd = to;
-          }
+        for (const h of findGuardedNonMathHintsInLine(line, customPatterns, presets)) {
+          hints.push(h);
         }
       }
     }
@@ -641,9 +777,60 @@ function findGuardedNonMathHintAtPosition(
   presets = DEFAULT_PATTERN_PRESETS,
 ) {
   if (typeof pos !== 'number' || pos < 0 || pos > doc.length) return null;
+  const targetLine = doc.lineAt(pos);
+  if (!targetLine || !targetLine.text.includes('$')) return null;
+
+  const totalLines = doc.lines;
+  let lineNo = 1;
+  if (totalLines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let j = 2; j <= totalLines; j += 1) {
+      if (doc.line(j).text.trim() === '---') {
+        if (targetLine.number <= j) return null;
+        lineNo = j + 1;
+        break;
+      }
+    }
+  }
+
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  while (lineNo <= targetLine.number) {
+    const trimmed = stripBlockquotePrefix(doc.line(lineNo).text).content.trim();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        if (lineNo === targetLine.number) return null;
+        lineNo += 1;
+        continue;
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLen && trimmed === marker) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        if (lineNo === targetLine.number) return null;
+        lineNo += 1;
+        continue;
+      }
+    }
+    lineNo += 1;
+  }
+  if (inFence) return null;
+
+  const tableLines = findTableLineNumbers(doc);
+  if (tableLines.has(targetLine.number)) return null;
+
   const blocks = findDisplayMathBlocks(doc);
-  const hints = findGuardedNonMathHints(doc, blocks, customPatterns, presets);
-  for (const hint of hints) {
+  if (blocks.some((b) => targetLine.from <= b.to && targetLine.to >= b.from)) {
+    return null;
+  }
+
+  const lineHints = findGuardedNonMathHintsInLine(targetLine, customPatterns, presets);
+  for (const hint of lineHints) {
     if (pos >= hint.from && pos <= hint.to) {
       return hint;
     }
@@ -666,6 +853,13 @@ function findMathAtPosition(doc, pos, options = {}) {
     for (const block of blocks) {
       if (pos >= block.from && pos <= block.to) {
         return block;
+      }
+    }
+    const line = doc.lineAt(pos);
+    const inlineDisplays = findInlineDisplayMathInLine(line.text, line.from);
+    for (const item of inlineDisplays) {
+      if (pos >= item.from && pos <= item.to) {
+        return item;
       }
     }
   }
@@ -1458,7 +1652,12 @@ function extractMathFallback(mathEl) {
   return null;
 }
 
-function findCalloutMathNearLine(doc, approxLineNumber) {
+function findCalloutMathNearLine(
+  doc,
+  approxLineNumber,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   if (!doc || typeof doc.lines !== 'number' || doc.lines < 1) return null;
   const totalLines = doc.lines;
   const candidates = [approxLineNumber, approxLineNumber + 1, approxLineNumber - 1];
@@ -1490,14 +1689,20 @@ function findCalloutMathNearLine(doc, approxLineNumber) {
   }
   const subDoc = buildTextLineDoc(sliceLines.join('\n'));
   const displayBlocks = findDisplayMathBlocks(subDoc);
-  const blocks = displayBlocks.map((b) =>
-    b.isMultiline ? `$$\n${b.tex}\n$$` : `$$${b.tex}$$`,
-  );
+  const blocksByStartLine = new Map();
+  for (const b of displayBlocks) {
+    const list = blocksByStartLine.get(b.lineNumber) || [];
+    list.push(b);
+    blocksByStartLine.set(b.lineNumber, list);
+  }
 
+  const blocks = [];
   const inlines = [];
+  const inlineDetails = [];
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let blockIdx = 0;
 
   for (let lineNo = 1; lineNo <= subDoc.lines; lineNo += 1) {
     const line = subDoc.line(lineNo);
@@ -1521,19 +1726,35 @@ function findCalloutMathNearLine(doc, approxLineNumber) {
       }
     }
     if (inFence) continue;
+
+    const startingBlocks = blocksByStartLine.get(lineNo);
+    if (startingBlocks) {
+      for (const b of startingBlocks) {
+        blocks.push(b.isMultiline ? `$$\n${b.tex}\n$$` : `$$${b.tex}$$`);
+      }
+    }
+
     if (isTableCandidateLine(content) || isTableDelimiterLine(trimmed)) continue;
 
-    const insideBlock = displayBlocks.some(
-      (b) => line.from <= b.to && line.to >= b.from,
-    );
+    while (blockIdx < displayBlocks.length && displayBlocks[blockIdx].to < line.from) {
+      blockIdx += 1;
+    }
+    const insideBlock =
+      blockIdx < displayBlocks.length && displayBlocks[blockIdx].from <= line.to;
     if (insideBlock) continue;
 
-    for (const m of findInlineMathInLine(content, 0, false, [])) {
-      inlines.push(`$${m.tex}$`);
+    const spans = extractMathSpanDetailsFromCell(content, customPatterns, presets);
+    for (const span of spans) {
+      if (span.display) {
+        blocks.push(span.raw);
+      } else {
+        inlines.push(span.raw);
+        inlineDetails.push(span);
+      }
     }
   }
 
-  return { blocks, inlines };
+  return { blocks, inlines, inlineDetails };
 }
 
 module.exports = {
@@ -1555,6 +1776,8 @@ module.exports = {
   isStreamTableLine,
   findTableLineNumbers,
   findNonTableInlineMath,
+  findInlineDisplayMathInLine,
+  findInlineDisplayMath,
   findGuardedNonMathHints,
   findGuardedNonMathHintAtPosition,
   findMathAtPosition,

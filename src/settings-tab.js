@@ -583,9 +583,7 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
       attr: { type: 'button' },
     });
     jsonBtn.addEventListener('click', () => {
-      new RuleImportExportModal(this.app, this.plugin, () => {
-        this.display();
-      }).open();
+      new RuleImportExportModal(this.app, this.plugin).open();
     });
 
     new Setting(containerEl)
@@ -723,7 +721,6 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
         return;
       }
       await this.plugin.addOrUpdateGlobRule(normalized, pendingGlobMode);
-      this.display();
     };
 
     const globSetting = new Setting(containerEl)
@@ -769,9 +766,7 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
         new Notice(this.plugin.t('folderPathRequired'));
         return;
       }
-      this.plugin.requestFolderRuleChange(normalized, pendingFolderState, () => {
-        this.display();
-      });
+      this.plugin.requestFolderRuleChange(normalized, pendingFolderState);
     };
 
     const folderSetting = new Setting(containerEl)
@@ -822,7 +817,6 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
           .setDisabled(overrideCount === 0)
           .onClick(async () => {
             await this.plugin.clearAllNoteOverrides();
-            this.display();
           });
       });
     overridesSetting.settingEl.addClass('mpc-setting-card');
@@ -909,7 +903,6 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
                 .setButtonText(this.plugin.t('removeButton'))
                 .onClick(async () => {
                   await this.plugin.removeGlobRule(entry.pattern);
-                  this.display();
                 });
             });
         }
@@ -946,9 +939,7 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
               button
                 .setButtonText(this.plugin.t('removeButton'))
                 .onClick(() => {
-                  this.plugin.requestFolderRuleChange(folderPath, null, () => {
-                    this.display();
-                  });
+                  this.plugin.requestFolderRuleChange(folderPath, null);
                 });
             });
         }
@@ -986,7 +977,6 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
                 .setButtonText(this.plugin.t('removeButton'))
                 .onClick(async () => {
                   await this.plugin.resetNoteOverrideByPath(notePath);
-                  this.display();
                 });
             });
         }

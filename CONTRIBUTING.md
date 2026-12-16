@@ -30,10 +30,12 @@ src/
   utils.js         # Path, tag, mode, preset, and CodeMirror editor helpers
   scanner.js       # Smart Math Guard, table/callout parsing, hints, audit & safe escape/copy
   widgets.js       # MathJax widgets and guarded Live Preview decorations
+  dom-sync.js      # Table/callout raw-math overlay and DOM widget synchronization
+  controller.js    # CodeMirror 6 editor extension factory and per-editor controller
   popover.js       # Temporary math preview popover and cursor GuardHintChip
   modals.js        # Confirmation modals and integrated Note $ Audit modal
   settings-tab.js  # Plugin settings UI (General / Smart Guard / Rules & Overrides)
-  main.js          # Plugin lifecycle, commands, menus, status bar, and CM6 controller
+  main.js          # Plugin lifecycle, settings persistence, commands, menus, and status bar
 styles.css         # Plugin styles (no !important, mobile/desktop native card support)
 scripts/
   check.mjs        # Metadata consistency and syntax checks for all src/*.js modules
