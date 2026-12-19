@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.3 - 2026-12-19
+
+- Add **regular expression exception support (`/pattern/flags`)** to **Custom non-math `$` patterns** under **Settings → Smart Guard**, alongside existing `$` prefix matching (e.g. `$emit`, `$.`, `/\$[a-z]+_/i`, `/KRW\$\d+/i`):
+  - Supports `i`, `m`, `s`, `u` flags (commas and spaces inside `/regex/` literals are preserved when adding patterns) and validates against invalid syntax, empty-string matches, and bare `$` patterns with immediate feedback in Settings.
+  - Applies consistently across Live Preview inline math, Markdown table cells, Callouts, hover popovers, **Note `$` Audit**, **Safe Escape**, **Safe Copy**, **Smart Guard inline visual hints** (underlining the exact regex match span), and **JSON Export / Import**.
+- Expand unit tests (`scripts/test-internals.mjs`) to 31 tests covering custom regex parsing, validation guardrails, and end-to-end scanner/hint/JSON integration.
+
 ## 1.7.2 - 2026-12-16
 
 - Add automated GitHub Release workflow (`.github/workflows/release.yml`) so version tags automatically build and attach `main.js`, `manifest.json`, and `styles.css` as release assets.

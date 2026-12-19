@@ -69,23 +69,169 @@ function parseTagList(input) {
   return [...seen].sort();
 }
 
-function parseCustomIgnorePatterns(input) {
+const ALLOWED_CUSTOM_REGEX_FLAGS = new Set(['i', 'm', 's', 'u']);
+const MAX_CUSTOM_REGEX_LENGTH = 200;
+const customRegexCache = new Map();
+
+function splitCustomPatternInput(input) {
+  if (typeof input !== 'string') return [];
+  const tokens = [];
+  let i = 0;
+  const len = input.length;
+
+  while (i < len) {
+    while (i < len && /[\s,]/.test(input[i])) i += 1;
+    if (i >= len) break;
+
+    if (input[i] === '/') {
+      const start = i;
+      i += 1;
+      let inClass = false;
+      let closed = false;
+      while (i < len) {
+        const ch = input[i];
+        if (ch === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (ch === '[') {
+          inClass = true;
+        } else if (ch === ']') {
+          inClass = false;
+        } else if (ch === '/' && !inClass) {
+          i += 1;
+          while (i < len && /[A-Za-z]/.test(input[i])) i += 1;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (closed) {
+        tokens.push(input.slice(start, i).trim());
+      } else {
+        // Fallback to delimiter-based tokenization so an unclosed '[' does not swallow later items.
+        i = start;
+        while (i < len && !/[\s,]/.test(input[i])) i += 1;
+        tokens.push(input.slice(start, i).trim());
+      }
+    } else {
+      const start = i;
+      while (i < len && !/[\s,]/.test(input[i])) i += 1;
+      tokens.push(input.slice(start, i).trim());
+    }
+  }
+
+  return tokens.filter(Boolean);
+}
+
+function parseCustomRegexToken(rawToken) {
+  if (typeof rawToken !== 'string') return null;
+  const trimmed = rawToken.trim();
+  if (!trimmed.startsWith('/')) return null;
+
+  const lastSlash = trimmed.lastIndexOf('/');
+  if (lastSlash <= 0) return { ok: false, reason: 'invalid-syntax' };
+
+  const source = trimmed.slice(1, lastSlash);
+  const rawFlags = trimmed.slice(lastSlash + 1);
+  if (!source || source.length > MAX_CUSTOM_REGEX_LENGTH) {
+    return { ok: false, reason: 'invalid-length' };
+  }
+
+  // Reject patterns that only match a bare '$' delimiter.
+  const compactSource = source.replace(/^\^/, '').replace(/(^|[^\\])\$$/, '$1');
+  if (compactSource === '\\$' || compactSource === '\\$\\$' || compactSource === '[$]') {
+    return { ok: false, reason: 'bare-dollar' };
+  }
+
+  const flagSet = new Set();
+  for (const ch of rawFlags) {
+    if (ch === 'g' || ch === 'y') continue;
+    if (!ALLOWED_CUSTOM_REGEX_FLAGS.has(ch)) {
+      return { ok: false, reason: 'invalid-flags' };
+    }
+    flagSet.add(ch);
+  }
+  const flags = [...flagSet].sort().join('');
+
+  let compiled;
+  try {
+    compiled = new RegExp(source, flags);
+  } catch (_error) {
+    return { ok: false, reason: 'invalid-syntax' };
+  }
+
+  // Reject patterns matching empty strings to prevent matching every position.
+  if (compiled.test('')) {
+    return { ok: false, reason: 'empty-match' };
+  }
+
+  return {
+    ok: true,
+    source,
+    flags,
+    normalized: `/${source}/${flags}`,
+  };
+}
+
+function compileCustomRegexPattern(token) {
+  if (typeof token !== 'string' || !token.startsWith('/')) return null;
+  if (customRegexCache.has(token)) {
+    return customRegexCache.get(token);
+  }
+  const parsed = parseCustomRegexToken(token);
+  if (!parsed || !parsed.ok) {
+    return null;
+  }
+  const globalFlags = parsed.flags.includes('g') ? parsed.flags : `${parsed.flags}g`;
+  try {
+    const regex = new RegExp(parsed.source, globalFlags);
+    if (customRegexCache.size > 256) customRegexCache.clear();
+    customRegexCache.set(token, regex);
+    return regex;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function parseCustomIgnorePatternsDetailed(input) {
   const rawItems = Array.isArray(input)
     ? input
     : typeof input === 'string'
-      ? input.split(/[\s,]+/)
+      ? splitCustomPatternInput(input)
       : [];
   const seen = new Set();
+  const invalidRegexes = [];
+
   for (const item of rawItems) {
     if (typeof item !== 'string') continue;
     let token = item.trim();
     if (!token) continue;
+
+    if (token.startsWith('/')) {
+      const parsedRegex = parseCustomRegexToken(token);
+      if (parsedRegex && parsedRegex.ok) {
+        seen.add(parsedRegex.normalized);
+      } else {
+        invalidRegexes.push(token);
+      }
+      continue;
+    }
+
     if (!token.startsWith('$')) token = `$${token}`;
     // Disallow bare '$' or '$$' so users cannot accidentally disable all math delimiters.
     if (token.length < 2 || /^\$+$/.test(token)) continue;
     seen.add(token);
   }
-  return [...seen].sort();
+
+  return {
+    patterns: [...seen].sort(),
+    invalidRegexes,
+  };
+}
+
+function parseCustomIgnorePatterns(input) {
+  return parseCustomIgnorePatternsDetailed(input).patterns;
 }
 
 function normalizeHoverDelay(value) {
@@ -517,6 +663,10 @@ module.exports = {
   isDescendantPath,
   normalizeTag,
   parseTagList,
+  splitCustomPatternInput,
+  parseCustomRegexToken,
+  compileCustomRegexPattern,
+  parseCustomIgnorePatternsDetailed,
   parseCustomIgnorePatterns,
   normalizeHoverDelay,
   normalizePatternPresets,

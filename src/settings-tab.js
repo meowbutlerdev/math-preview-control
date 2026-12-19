@@ -12,6 +12,7 @@ const {
   normalizeGlobPattern,
   parseTagList,
   parseCustomIgnorePatterns,
+  parseCustomIgnorePatternsDetailed,
   normalizeHoverDelay,
   isValidMode,
   isValidOffMode,
@@ -416,12 +417,21 @@ class MathPreviewControlSettingTab extends PluginSettingTab {
         });
     }
 
-    // Custom non-math $ prefixes (native setting card with inline chip list).
+    // Custom non-math $ prefixes & /regex/ patterns (native setting card with inline chip list).
     let pendingPrefixInput = '';
     const addCustomPrefixes = async () => {
-      const parsed = parseCustomIgnorePatterns(pendingPrefixInput);
+      const { patterns: parsed, invalidRegexes } = parseCustomIgnorePatternsDetailed(pendingPrefixInput);
+      if (invalidRegexes.length > 0) {
+        new Notice(
+          this.plugin.t('customIgnorePatternInvalidRegex', {
+            pattern: invalidRegexes[0],
+          }),
+        );
+      }
       if (parsed.length === 0) {
-        new Notice(this.plugin.t('customIgnorePatternRequired'));
+        if (invalidRegexes.length === 0) {
+          new Notice(this.plugin.t('customIgnorePatternRequired'));
+        }
         return;
       }
       const previous = this.plugin.settings.customIgnorePatterns;

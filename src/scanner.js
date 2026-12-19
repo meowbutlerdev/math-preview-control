@@ -1,6 +1,7 @@
 const { DEFAULT_PATTERN_PRESETS } = require('./constants');
 const {
   parseCustomIgnorePatterns,
+  compileCustomRegexPattern,
   normalizePatternPresets,
   getEffectiveCustomPatterns,
 } = require('./utils');
@@ -74,10 +75,32 @@ function isPrefixedCurrencyDollar(text, dollarIndex) {
   return false;
 }
 
-function isCustomIgnoredDollar(text, dollarIndex, customPatterns) {
-  if (!Array.isArray(customPatterns) || customPatterns.length === 0) return false;
+function findCustomIgnoredMatch(text, dollarIndex, customPatterns) {
+  if (typeof text !== 'string' || !Array.isArray(customPatterns) || customPatterns.length === 0) {
+    return null;
+  }
   for (const token of customPatterns) {
-    if (typeof token !== 'string' || token.length < 2 || token[0] !== '$') continue;
+    if (typeof token !== 'string' || token.length < 2) continue;
+    if (token[0] === '/') {
+      const regex = compileCustomRegexPattern(token);
+      if (!regex) continue;
+      regex.lastIndex = 0;
+      let match;
+      while ((match = regex.exec(text)) !== null) {
+        const matchStart = match.index;
+        const matchEnd = matchStart + match[0].length;
+        if (match[0].length === 0) {
+          regex.lastIndex += 1;
+          continue;
+        }
+        if (matchStart > dollarIndex) break;
+        if (matchStart <= dollarIndex && dollarIndex < matchEnd) {
+          return { start: matchStart, end: matchEnd, pattern: token, isRegex: true };
+        }
+      }
+      continue;
+    }
+    if (token[0] !== '$') continue;
     if (!text.startsWith(token, dollarIndex)) continue;
     if (/[A-Za-z0-9_]$/.test(token)) {
       const nextChar = text[dollarIndex + token.length] || '';
@@ -87,9 +110,13 @@ function isCustomIgnoredDollar(text, dollarIndex, customPatterns) {
       const nextChar = text[dollarIndex + token.length] || '';
       if (!/[A-Za-z_$]/.test(nextChar)) continue;
     }
-    return true;
+    return { start: dollarIndex, end: dollarIndex + token.length, pattern: token, isRegex: false };
   }
-  return false;
+  return null;
+}
+
+function isCustomIgnoredDollar(text, dollarIndex, customPatterns) {
+  return Boolean(findCustomIgnoredMatch(text, dollarIndex, customPatterns));
 }
 
 function isCurrencyAmountStart(text, dollarIndex) {
@@ -635,9 +662,23 @@ function findInlineDisplayMath(doc, blockRanges = [], precomputedTableLines = nu
   return matches;
 }
 
-function findDollarHintSpanInLine(lineText, dollarIndex, reason) {
+function findDollarHintSpanInLine(
+  lineText,
+  dollarIndex,
+  reason,
+  customPatterns = [],
+  presets = DEFAULT_PATTERN_PRESETS,
+) {
   let start = dollarIndex;
   let end = dollarIndex + 1;
+
+  if (reason === 'custom-prefix') {
+    const effectivePatterns = getEffectiveCustomPatterns(customPatterns, presets);
+    const customMatch = findCustomIgnoredMatch(lineText, dollarIndex, effectivePatterns);
+    if (customMatch && customMatch.isRegex) {
+      return { start: customMatch.start, end: customMatch.end };
+    }
+  }
 
   if (reason === 'format-specifier') {
     const prefix = lineText.slice(Math.max(0, dollarIndex - 12), dollarIndex);
@@ -691,7 +732,7 @@ function findGuardedNonMathHintsInLine(
     const globalPos = line.from + idx;
     if (protectedRanges.some((r) => globalPos >= r.from && globalPos < r.to)) continue;
     const reason = classifyNonMathDollarReason(line.text, idx, customPatterns, presets);
-    const { start, end } = findDollarHintSpanInLine(line.text, idx, reason);
+    const { start, end } = findDollarHintSpanInLine(line.text, idx, reason, customPatterns, presets);
     const from = Math.max(line.from + start, lastEnd);
     const to = Math.max(from + 1, line.from + end);
     if (to > from && to <= line.to) {

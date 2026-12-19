@@ -865,4 +865,75 @@ test('findGuardedNonMathHintAtPosition fast-paths non-dollar lines and skips fen
   assert.equal(hit?.reason, 'currency');
 });
 
+// 12. v1.7.3 Custom non-math $ regex exception patterns
+test('parseCustomIgnorePatternsDetailed supports /regex/flags alongside $ prefixes and rejects unsafe/invalid regexes', () => {
+  const input = '$emit, /\\$\\d{1,3}원/, /KRW\\$\\d+/ig, /[unclosed/, /.*/, /\\$/, /\\$foo/z, $.';
+  const detailed = _internals.parseCustomIgnorePatternsDetailed(input);
+
+  assert.deepEqual(detailed.patterns, ['$.', '$emit', '/KRW\\$\\d+/i', '/\\$\\d{1,3}원/']);
+  assert.deepEqual(detailed.invalidRegexes, ['/[unclosed/', '/.*/', '/\\$/', '/\\$foo/z']);
+
+  assert.equal(_internals.parseCustomRegexToken('/\\$[a-z]+_/iu')?.normalized, '/\\$[a-z]+_/iu');
+  assert.equal(_internals.parseCustomRegexToken('/^\\$$/')?.ok, false);
+  assert.equal(_internals.parseCustomRegexToken('/\\$?/')?.ok, false);
+});
+
+test('custom /regex/ patterns work across inline math, tables, callouts, safe escape/copy, audit, hints, and JSON import/export', () => {
+  const custom = _internals.parseCustomIgnorePatterns([
+    '/KRW\\$\\d+/i',
+    '/\\$[a-z]+_\\d+/i',
+  ]);
+
+  // 1. Inline math & Safe Escape / Safe Copy
+  const line = 'Price krw$500 and token $item_1/$item_2 plus valid $x^2$.';
+  assert.deepEqual(
+    _internals.findInlineMathInLine(line, 0, true, custom).map((m) => m.tex),
+    ['x^2'],
+  );
+  const escaped = _internals.escapeNonMathDollarsInSelection(line, 0, line.length, custom);
+  assert.equal(escaped.count, 3);
+  assert.equal(escaped.text, 'Price krw\\$500 and token \\$item_1/\\$item_2 plus valid $x^2$.');
+
+  // 2. Table cells & Callouts
+  const cellDetails = _internals.extractMathSpanDetailsFromCell('KRW$100/$item_1 and $a+b$', custom);
+  assert.equal(cellDetails.length, 2);
+  assert.equal(cellDetails[0].isFalsePositive, true);
+  assert.equal(cellDetails[1].isFalsePositive, false);
+
+  const calloutMd = '> [!note]\n> Paid KRW$200 for $item_1/$item_2 and $y^2$';
+  const calloutParsed = _internals.findCalloutMathNearLine(makeDoc(calloutMd), 2, custom);
+  assert.equal(calloutParsed.inlineDetails.length, 2);
+  assert.equal(calloutParsed.inlineDetails[0].isFalsePositive, true);
+  assert.equal(calloutParsed.inlineDetails[1].isFalsePositive, false);
+
+  // 3. Note $ Audit & Smart Guard Inline Visual Hints (exact regex match span)
+  const audit = _internals.inspectNoteDollars(line, custom);
+  assert.equal(audit.inlineMathCount, 1);
+  assert.equal(audit.nonMathCount, 3);
+  assert.deepEqual(
+    audit.items.filter((i) => i.kind === 'non-math').map((i) => i.reason),
+    ['custom-prefix', 'custom-prefix', 'custom-prefix'],
+  );
+
+  const doc = makeDoc(line);
+  const hints = _internals.findGuardedNonMathHints(doc, [], custom);
+  assert.deepEqual(
+    hints.map((h) => [line.slice(h.from, h.to), h.reason]),
+    [
+      ['krw$500', 'custom-prefix'],
+      ['$item_1', 'custom-prefix'],
+      ['$item_2', 'custom-prefix'],
+    ],
+  );
+
+  // 4. JSON Export / Import preserves regex patterns
+  const exported = _internals.buildRuleExportPayload(
+    { defaultMode: 'enabled', customIgnorePatterns: custom },
+    { includeSmartGuard: true },
+  );
+  const imported = _internals.parseRuleImportPayload(JSON.stringify(exported));
+  assert.equal(imported.ok, true);
+  assert.deepEqual(imported.smartGuard.customIgnorePatterns, custom);
+});
+
 console.log(`All ${passed} unit tests passed.`);
